@@ -1,0 +1,97 @@
+
+===== Local raw files (before ingestion) =====
+station_hour.csv   219675434 bytes    2589084 lines (incl. header)
+stations.csv          14467 bytes        230 lines (incl. header)
+city_hour.csv      65648581 bytes     707876 lines (incl. header)
+
+===== Upload to HDFS /aqi/raw =====
+$ hdfs dfs -put -f /data-raw/station_hour.csv /aqi/raw/station_hour.csv
+$ hdfs dfs -put -f /data-raw/stations.csv /aqi/raw/stations.csv
+$ hdfs dfs -put -f /data-raw/city_hour.csv /aqi/raw/city_hour.csv
+
+===== hdfs dfs -ls -h /aqi/raw =====
+Found 3 items
+-rw-r--r--   2 root hadoop     62.6 M 2026-12-11 11:34 /aqi/raw/city_hour.csv
+-rw-r--r--   2 root hadoop    209.5 M 2026-12-11 11:34 /aqi/raw/station_hour.csv
+-rw-r--r--   2 root hadoop     14.1 K 2026-12-11 11:34 /aqi/raw/stations.csv
+
+===== hdfs dfs -du -h /aqi/raw   (size | size x replication | path) =====
+62.6 M   125.2 M  /aqi/raw/city_hour.csv
+209.5 M  419.0 M  /aqi/raw/station_hour.csv
+14.1 K   28.3 K   /aqi/raw/stations.csv
+
+===== Record count read back from HDFS (station_hour.csv, excluding header) =====
+records: 2589083
+
+===== Block size and replication (hdfs dfs -stat) =====
+name=station_hour.csv  blocksize=67108864  replication=2  size=219675434
+
+===== Block placement: hdfs fsck /aqi/raw/station_hour.csv -files -blocks -locations =====
+FSCK started by root (auth:SIMPLE) from /172.24.0.4 for path /aqi/raw/station_hour.csv at Fri Dec 11 11:34:55 UTC 2026
+
+/aqi/raw/station_hour.csv 219675434 bytes, replicated: replication=2, 4 block(s):  OK
+0. BP-1647567650-172.24.0.4-1796988543629:blk_1073741837_1013 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.5:9866,DS-2247f3bf-a9e8-4d50-a657-8111b55e3117,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-1aa41dab-59ed-4408-846e-778218da8aaf,DISK]]
+1. BP-1647567650-172.24.0.4-1796988543629:blk_1073741838_1014 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.5:9866,DS-2247f3bf-a9e8-4d50-a657-8111b55e3117,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-1aa41dab-59ed-4408-846e-778218da8aaf,DISK]]
+2. BP-1647567650-172.24.0.4-1796988543629:blk_1073741839_1015 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.5:9866,DS-2247f3bf-a9e8-4d50-a657-8111b55e3117,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-1aa41dab-59ed-4408-846e-778218da8aaf,DISK]]
+3. BP-1647567650-172.24.0.4-1796988543629:blk_1073741840_1016 len=18348842 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.5:9866,DS-2247f3bf-a9e8-4d50-a657-8111b55e3117,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-1aa41dab-59ed-4408-846e-778218da8aaf,DISK]]
+
+
+Status: HEALTHY
+ Number of data-nodes:	2
+ Number of racks:		1
+ Total dirs:			0
+ Total symlinks:		0
+
+Replicated Blocks:
+ Total size:	219675434 B
+ Total files:	1
+ Total blocks (validated):	4 (avg. block size 54918858 B)
+ Minimally replicated blocks:	4 (100.0 %)
+ Over-replicated blocks:	0 (0.0 %)
+ Under-replicated blocks:	0 (0.0 %)
+ Mis-replicated blocks:		0 (0.0 %)
+ Default replication factor:	2
+ Average block replication:	2.0
+ Missing blocks:		0
+ Corrupt blocks:		0
+ Missing replicas:		0 (0.0 %)
+ Blocks queued for replication:	0
+
+Erasure Coded Block Groups:
+ Total size:	0 B
+ Total files:	0
+ Total block groups (validated):	0
+ Minimally erasure-coded block groups:	0
+ Over-erasure-coded block groups:	0
+ Under-erasure-coded block groups:	0
+ Unsatisfactory placement block groups:	0
+ Average block group size:	0.0
+ Missing block groups:		0
+ Corrupt block groups:		0
+ Missing internal blocks:	0
+ Blocks queued for replication:	0
+FSCK ended at Fri Dec 11 11:34:55 UTC 2026 in 13 milliseconds
+
+
+The filesystem under path '/aqi/raw/station_hour.csv' is HEALTHY
+
+===== Replication behaviour: lower stations.csv to 1 replica, then restore to 2 =====
+Replication 1 set: /aqi/raw/stations.csv
+Waiting for /aqi/raw/stations.csv ...
+WARNING: the waiting time may be long for DECREASING the number of replications.
+. done
+replication=1  stations.csv
+Replication 2 set: /aqi/raw/stations.csv
+Waiting for /aqi/raw/stations.csv .... done
+replication=2  stations.csv
+
+===== Cluster report (datanodes) =====
+Configured Capacity: 1966772092928 (1.79 TB)
+DFS Used: 575184624 (548.54 MB)
+Live datanodes (2):
+Name: 172.24.0.5:9866 (aqi-datanode2-1.aqi_aqi)
+Configured Capacity: 983386046464 (915.85 GB)
+DFS Used: 287592312 (274.27 MB)
+Name: 172.24.0.6:9866 (aqi-datanode1-1.aqi_aqi)
+Configured Capacity: 983386046464 (915.85 GB)
+DFS Used: 287592312 (274.27 MB)

@@ -1,0 +1,137 @@
+name: aqi
+
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.1
+  env_file: config/hadoop.env
+  networks: [aqi]
+
+services:
+  # ---------- Storage: HDFS (replaces S3 Raw / Curated / Analytical) ----------
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    user: root
+    command: ["hdfs", "namenode"]
+    environment:
+      ENSURE_NAMENODE_DIR: /data/name
+    ports: ["9870:9870"]
+    volumes:
+      - namenode:/data
+      - ./data/raw:/data-raw:ro
+      - ./scripts:/scripts:ro
+      - ./evidence:/evidence
+    mem_limit: 1g
+
+  datanode1:
+    <<: *hadoop
+    hostname: datanode1
+    user: root
+    command: ["hdfs", "datanode"]
+    volumes: [datanode1:/data]
+    depends_on: [namenode]
+    mem_limit: 768m
+
+  datanode2:
+    <<: *hadoop
+    hostname: datanode2
+    user: root
+    command: ["hdfs", "datanode"]
+    volumes: [datanode2:/data]
+    depends_on: [namenode]
+    mem_limit: 768m
+
+  # ---------- Catalog: Hive (replaces Glue Crawlers + Data Catalog) ----------
+  hive:
+    image: apache/hive:4.0.1
+    hostname: hive
+    user: root
+    environment:
+      SERVICE_NAME: hiveserver2
+      HIVE_CUSTOM_CONF_DIR: /hive_custom_conf
+      HADOOP_USER_NAME: root
+      SERVICE_OPTS: "-Xmx1g"
+    ports: ["10000:10000", "10002:10002"]
+    volumes:
+      - ./config/hive:/hive_custom_conf:ro
+      - ./hive:/hive-scripts:ro
+      - hive:/opt/hive/data
+    depends_on: [namenode, datanode1, datanode2]
+    networks: [aqi]
+    mem_limit: 2g
+
+  # ---------- Ingestion: Kafka (replaces Kinesis Data Streams) ----------
+  kafka:
+    image: apache/kafka:3.8.0
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+    ports: ["29092:29092"]
+    volumes: [kafka:/var/lib/kafka/data]
+    networks: [aqi]
+    mem_limit: 1g
+
+  # ---------- NoSQL: MongoDB (replaces SNS alerts + CloudWatch metrics) ----------
+  mongodb:
+    image: mongo:7.0
+    hostname: mongodb
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+    ports: ["27017:27017"]
+    volumes: [mongo:/data/db]
+    networks: [aqi]
+    mem_limit: 1g
+
+  # ---------- Processing: Spark + Jupyter (replaces Kinesis Analytics, Lambda, Glue ETL) ----------
+  spark:
+    build: docker/spark
+    image: aqi-spark:latest
+    hostname: spark
+    environment:
+      HADOOP_USER_NAME: root
+      SPARK_DRIVER_MEMORY: 3g
+      JUPYTER_TOKEN: ""
+    command: ["start-notebook.py", "--IdentityProvider.token=", "--ServerApp.password="]
+    ports: ["127.0.0.1:8888:8888", "127.0.0.1:4040:4040"]
+    volumes:
+      - ./:/home/jovyan/work
+      - ./config/core-site.xml:/usr/local/spark/conf/core-site.xml:ro
+    depends_on: [namenode, kafka, mongodb]
+    networks: [aqi]
+    mem_limit: 4g
+
+  # ---------- Dashboard: Plotly Dash (replaces Managed Grafana) ----------
+  dashboard:
+    image: aqi-spark:latest
+    hostname: dashboard
+    working_dir: /home/jovyan/work/dashboard
+    command: ["python", "app.py"]
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+    ports: ["127.0.0.1:8050:8050"]
+    volumes: ["./:/home/jovyan/work"]
+    depends_on: [mongodb, spark]
+    networks: [aqi]
+    mem_limit: 512m
+    profiles: [dashboard]
+
+networks:
+  aqi:
+
+volumes:
+  namenode:
+  datanode1:
+  datanode2:
+  hive:
+  mongo:
+  kafka:

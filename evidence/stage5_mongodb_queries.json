@@ -1,0 +1,303 @@
+{
+  "M1 Delhi worst winter days": [
+    {
+      "date": "2016-01-08 00:00:00",
+      "pm2_5": 344.24,
+      "aqi": 601.4,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2018-12-24 00:00:00",
+      "pm2_5": 380.76,
+      "aqi": 576.8,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2016-12-24 00:00:00",
+      "pm2_5": 411.8,
+      "aqi": 572.1,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2018-12-23 00:00:00",
+      "pm2_5": 401.34,
+      "aqi": 557.3,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2016-01-06 00:00:00",
+      "pm2_5": 306.12,
+      "aqi": 538.1,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2019-01-03 00:00:00",
+      "pm2_5": 354.32,
+      "aqi": 537.3,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2016-01-07 00:00:00",
+      "pm2_5": 391.54,
+      "aqi": 533.1,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2016-01-05 00:00:00",
+      "pm2_5": 317.76,
+      "aqi": 527.7,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2016-12-29 00:00:00",
+      "pm2_5": 339.96,
+      "aqi": 523.9,
+      "aqi_category": "Severe"
+    },
+    {
+      "date": "2019-01-17 00:00:00",
+      "pm2_5": 359.84,
+      "aqi": 515.5,
+      "aqi_category": "Severe"
+    }
+  ],
+  "M2 hazardous days per city": [
+    {
+      "_id": "Ahmedabad",
+      "total_hazardous_days": 792,
+      "by_year": [
+        {
+          "year": 2015,
+          "days": 103
+        },
+        {
+          "year": 2016,
+          "days": 34
+        },
+        {
+          "year": 2017,
+          "days": 44
+        },
+        {
+          "year": 2018,
+          "days": 293
+        },
+        {
+          "year": 2019,
+          "days": 280
+        },
+        {
+          "year": 2020,
+          "days": 38
+        }
+      ],
+      "worst_aqi": 868.0
+    },
+    {
+      "_id": "Delhi",
+      "total_hazardous_days": 760,
+      "by_year": [
+        {
+          "year": 2015,
+          "days": 183
+        },
+        {
+          "year": 2016,
+          "days": 174
+        },
+        {
+          "year": 2017,
+          "days": 161
+        },
+        {
+          "year": 2018,
+          "days": 121
+        },
+        {
+          "year": 2019,
+          "days": 96
+        },
+        {
+          "year": 2020,
+          "days": 25
+        }
+      ],
+      "worst_aqi": 715.7
+    },
+    {
+      "_id": "Lucknow",
+      "total_hazardous_days": 583,
+      "by_year": [
+        {
+          "year": 2015,
+          "days": 69
+        },
+        {
+          "year": 2016,
+          "days": 140
+        },
+        {
+          "year": 2017,
+          "days": 147
+        },
+        {
+          "year": 2018,
+          "days": 129
+        },
+        {
+          "year": 2019,
+          "days": 82
+        },
+        {
+          "year": 2020,
+          "days": 16
+        }
+      ],
+      "worst_aqi": 706.5
+    },
+    {
+      "_id": "Patna",
+      "total_hazardous_days": 529,
+      "by_year": [
+        {
+          "year": 2015,
+          "days": 61
+        },
+        {
+          "year": 2016,
+          "days": 127
+        },
+        {
+          "year": 2017,
+          "days": 93
+        },
+        {
+          "year": 2018,
+          "days": 128
+        },
+        {
+          "year": 2019,
+          "days": 110
+        },
+        {
+          "year": 2020,
+          "days": 10
+        }
+      ],
+      "worst_aqi": 619.4
+    },
+    {
+      "_id": "Gurugram",
+      "total_hazardous_days": 440,
+      "by_year": [
+        {
+          "year": 2016,
+          "days": 72
+        },
+        {
+          "year": 2017,
+          "days": 176
+        },
+        {
+          "year": 2018,
+          "days": 109
+        },
+        {
+          "year": 2019,
+          "days": 72
+        },
+        {
+          "year": 2020,
+          "days": 11
+        }
+      ],
+      "worst_aqi": 891.4
+    },
+    {
+      "_id": "Talcher",
+      "total_hazardous_days": 121,
+      "by_year": [
+        {
+          "year": 2018,
+          "days": 50
+        },
+        {
+          "year": 2019,
+          "days": 46
+        },
+        {
+          "year": 2020,
+          "days": 25
+        }
+      ],
+      "worst_aqi": 570.1
+    },
+    {
+      "_id": "Kolkata",
+      "total_hazardous_days": 79,
+      "by_year": [
+        {
+          "year": 2018,
+          "days": 41
+        },
+        {
+          "year": 2019,
+          "days": 36
+        },
+        {
+          "year": 2020,
+          "days": 2
+        }
+      ],
+      "worst_aqi": 475.0
+    },
+    {
+      "_id": "Guwahati",
+      "total_hazardous_days": 65,
+      "by_year": [
+        {
+          "year": 2019,
+          "days": 28
+        },
+        {
+          "year": 2020,
+          "days": 37
+        }
+      ],
+      "worst_aqi": 783.7
+    }
+  ],
+  "M3 stations with high 9PM PM2.5": [
+    {
+      "_id": "BR007",
+      "city": "Patna",
+      "pm2_5_at_9pm": 172.5,
+      "station_avg_pm2_5": 129.73
+    },
+    {
+      "_id": "DL015",
+      "city": "Delhi",
+      "pm2_5_at_9pm": 166.5,
+      "station_avg_pm2_5": 129.03
+    },
+    {
+      "_id": "UP016",
+      "city": "Lucknow",
+      "pm2_5_at_9pm": 161.9,
+      "station_avg_pm2_5": 134.56
+    },
+    {
+      "_id": "DL024",
+      "city": "Delhi",
+      "pm2_5_at_9pm": 161.0,
+      "station_avg_pm2_5": 116.64
+    },
+    {
+      "_id": "DL002",
+      "city": "Delhi",
+      "pm2_5_at_9pm": 155.7,
+      "station_avg_pm2_5": 154.82
+    }
+  ],
+  "M4 stations measuring NH3 but not SO2": 1
+}

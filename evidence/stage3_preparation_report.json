@@ -1,0 +1,73 @@
+{
+  "raw_records": 2589083,
+  "rdd_status_counts": {
+    "ok": 2589083
+  },
+  "stations_in_raw": 110,
+  "top5_stations_by_records": [
+    [
+      "DL013",
+      48192
+    ],
+    [
+      "DL021",
+      48192
+    ],
+    [
+      "TN003",
+      48192
+    ],
+    [
+      "UP012",
+      48192
+    ],
+    [
+      "UP014",
+      48192
+    ]
+  ],
+  "null_counts_raw": {
+    "StationId": 0,
+    "Datetime": 0,
+    "PM2_5": 647689,
+    "PM10": 1119252,
+    "NO": 553711,
+    "NO2": 528973,
+    "NOx": 490808,
+    "NH3": 1236618,
+    "CO": 499302,
+    "SO2": 742737,
+    "O3": 725973,
+    "Benzene": 861579,
+    "Toluene": 1042366,
+    "Xylene": 2075104,
+    "AQI": 570190,
+    "AQI_Bucket": 570190
+  },
+  "after_key_validation": 2589083,
+  "after_dedup": 2589083,
+  "invalid_values_set_to_null": {
+    "PM2_5": 0,
+    "PM10": 0,
+    "NO": 0,
+    "NO2": 0,
+    "NOx": 0,
+    "NH3": 0,
+    "CO": 1267,
+    "SO2": 0,
+    "O3": 2562,
+    "Benzene": 0,
+    "Toluene": 0,
+    "Xylene": 0
+  },
+  "after_dropping_empty_rows": 2319535,
+  "curated_records": 2319535,
+  "curated_cities": 26,
+  "curated_date_range": [
+    "2015-01-01",
+    "2020-07-01"
+  ],
+  "analytical_city_daily_rows": 28108,
+  "analytical_city_hourly_rows": 624,
+  "analytical_station_profile_rows": 110
+}

@@ -1,0 +1,130 @@
+{
+  "train_rows": 12775,
+  "test_rows": 11152,
+  "gbt_test": {
+    "rmse": 35.302,
+    "mae": 20.791,
+    "r2": 0.869
+  },
+  "baseline_test": {
+    "rmse": 41.726,
+    "mae": 23.461,
+    "r2": 0.817
+  },
+  "gbt_train": {
+    "rmse": 33.717,
+    "mae": 23.077,
+    "r2": 0.923
+  },
+  "rmse_improvement_pct": 15.4,
+  "top_features": [
+    [
+      "aqi",
+      0.565
+    ],
+    [
+      "pm2_5",
+      0.088
+    ],
+    [
+      "pm25_avg7",
+      0.038
+    ],
+    [
+      "aqi_avg7",
+      0.034
+    ],
+    [
+      "pm10",
+      0.033
+    ],
+    [
+      "co",
+      0.031
+    ],
+    [
+      "aqi_lag1",
+      0.029
+    ],
+    [
+      "no2",
+      0.025
+    ]
+  ],
+  "stations_clustered": 110,
+  "kmeans_scores": {
+    "2": {
+      "silhouette": 0.506,
+      "wssse": 550.9
+    },
+    "3": {
+      "silhouette": 0.501,
+      "wssse": 500.3
+    },
+    "4": {
+      "silhouette": 0.459,
+      "wssse": 419.9
+    },
+    "5": {
+      "silhouette": 0.426,
+      "wssse": 385.4
+    },
+    "6": {
+      "silhouette": 0.448,
+      "wssse": 362.6
+    },
+    "7": {
+      "silhouette": 0.364,
+      "wssse": 331.7
+    },
+    "8": {
+      "silhouette": 0.348,
+      "wssse": 343.8
+    }
+  },
+  "chosen_k": 3,
+  "cluster_summary": [
+    {
+      "cluster": 2,
+      "stations": 1,
+      "pm2_5": 67.3,
+      "pm10": 111.5,
+      "no2": 59.5,
+      "so2": 52.8,
+      "co": 14.7,
+      "o3": 39.1,
+      "pct_hazardous_hours": 50.4,
+      "winter_monsoon_pm25_ratio": 1.9,
+      "example_cities": "Ahmedabad",
+      "label": "Outlier"
+    },
+    {
+      "cluster": 1,
+      "stations": 48,
+      "pm2_5": 107.2,
+      "pm10": 210.2,
+      "no2": 40.6,
+      "so2": 14.1,
+      "co": 1.4,
+      "o3": 39.0,
+      "pct_hazardous_hours": 33.6,
+      "winter_monsoon_pm25_ratio": 3.7,
+      "example_cities": "Patna, Lucknow, Gurugram, Delhi, Talcher, Kolkata",
+      "label": "High risk"
+    },
+    {
+      "cluster": 0,
+      "stations": 61,
+      "pm2_5": 42.8,
+      "pm10": 91.5,
+      "no2": 24.5,
+      "so2": 9.4,
+      "co": 0.8,
+      "o3": 32.4,
+      "pct_hazardous_hours": 2.5,
+      "winter_monsoon_pm25_ratio": 3.6,
+      "example_cities": "Visakhapatnam, Thiruvananthapuram, Shillong, Patna, Amritsar, Kochi",
+      "label": "Moderate risk"
+    }
+  ]
+}

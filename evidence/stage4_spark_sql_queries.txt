@@ -1,0 +1,92 @@
+Q1: Most hazardous cities
+SELECT city,
+       COUNT(*)                                   AS days,
+       ROUND(AVG(aqi), 1)                         AS avg_aqi,
+       ROUND(100 * AVG(CASE WHEN aqi_category IN ('Very Poor','Severe') THEN 1 ELSE 0 END), 1)
+                                                  AS pct_hazardous_days,
+       ROUND(AVG(pm2_5), 1)                       AS avg_pm2_5
+FROM city_daily
+WHERE aqi IS NOT NULL
+GROUP BY city
+HAVING COUNT(*) >= 365
+ORDER BY avg_aqi DESC
+LIMIT 10
+
++------------+----+-------+------------------+---------+
+|city        |days|avg_aqi|pct_hazardous_days|avg_pm2_5|
++------------+----+-------+------------------+---------+
+|Ahmedabad   |1313|343.6  |60.3              |67.3     |
+|Delhi       |1994|259.9  |38.1              |117.4    |
+|Patna       |1427|240.0  |37.1              |124.0    |
+|Gurugram    |1434|225.5  |30.7              |115.7    |
+|Lucknow     |1885|218.4  |30.9              |109.9    |
+|Talcher     |688 |173.7  |17.6              |62.3     |
+|Jorapokhar  |757 |159.2  |6.9               |64.0     |
+|Brajrajnagar|704 |150.4  |5.1               |64.0     |
+|Kolkata     |754 |140.5  |10.5              |64.7     |
+|Guwahati    |495 |139.6  |13.1              |61.5     |
++------------+----+-------+------------------+---------+
+
+
+Q2: Average AQI by season (top 10 cities)
+WITH top_cities AS (
+  SELECT city, AVG(aqi) AS avg_aqi FROM city_daily WHERE aqi IS NOT NULL
+  GROUP BY city HAVING COUNT(*) >= 365 ORDER BY avg_aqi DESC LIMIT 10)
+SELECT * FROM (
+  SELECT d.city, d.season, d.aqi FROM city_daily d JOIN top_cities t ON d.city = t.city
+) PIVOT (ROUND(AVG(aqi), 0) FOR season IN ('Winter', 'Summer', 'Monsoon', 'Post-Monsoon'))
+ORDER BY Winter DESC
+
++------------+------+------+-------+------------+
+|city        |Winter|Summer|Monsoon|Post-Monsoon|
++------------+------+------+-------+------------+
+|Ahmedabad   |369.0 |292.0 |344.0  |390.0       |
+|Patna       |353.0 |192.0 |118.0  |310.0       |
+|Delhi       |344.0 |243.0 |160.0  |357.0       |
+|Lucknow     |324.0 |196.0 |116.0  |306.0       |
+|Gurugram    |292.0 |206.0 |156.0  |292.0       |
+|Talcher     |279.0 |147.0 |97.0   |187.0       |
+|Kolkata     |265.0 |96.0  |61.0   |193.0       |
+|Guwahati    |265.0 |136.0 |68.0   |120.0       |
+|Jorapokhar  |209.0 |134.0 |107.0  |215.0       |
+|Brajrajnagar|194.0 |162.0 |95.0   |139.0       |
++------------+------+------+-------+------------+
+
+
+Q3: Worst and best hour of the day for PM2.5
+WITH hourly AS (
+  SELECT city, hour, AVG(pm2_5) AS pm25, COUNT(*) AS n
+  FROM station_hour WHERE pm2_5 IS NOT NULL GROUP BY city, hour),
+ranked AS (
+  SELECT *, RANK() OVER (PARTITION BY city ORDER BY pm25 DESC) AS worst_rank,
+            RANK() OVER (PARTITION BY city ORDER BY pm25 ASC)  AS best_rank
+  FROM hourly WHERE n >= 500)
+SELECT w.city,
+       w.hour AS worst_hour, ROUND(w.pm25, 1) AS worst_pm25,
+       b.hour AS best_hour,  ROUND(b.pm25, 1) AS best_pm25,
+       ROUND(w.pm25 / b.pm25, 2) AS peak_to_low_ratio
+FROM ranked w JOIN ranked b ON w.city = b.city
+WHERE w.worst_rank = 1 AND b.best_rank = 1
+ORDER BY worst_pm25 DESC
+LIMIT 15
+
++-------------+----------+----------+---------+---------+-----------------+
+|city         |worst_hour|worst_pm25|best_hour|best_pm25|peak_to_low_ratio|
++-------------+----------+----------+---------+---------+-----------------+
+|Lucknow      |23        |142.0     |17       |83.2     |1.71             |
+|Patna        |22        |135.0     |17       |70.5     |1.91             |
+|Delhi        |0         |131.5     |17       |73.5     |1.79             |
+|Gurugram     |0         |120.7     |17       |81.3     |1.48             |
+|Brajrajnagar |20        |108.1     |13       |48.3     |2.24             |
+|Ahmedabad    |23        |94.0      |17       |49.4     |1.9              |
+|Talcher      |8         |90.8      |17       |44.0     |2.06             |
+|Kolkata      |1         |73.6      |17       |45.1     |1.63             |
+|Jaipur       |23        |71.8      |16       |39.7     |1.81             |
+|Amritsar     |0         |66.2      |18       |41.9     |1.58             |
+|Visakhapatnam|9         |62.1      |16       |38.6     |1.61             |
+|Chennai      |9         |57.7      |4        |44.2     |1.3              |
+|Hyderabad    |22        |51.0      |16       |36.1     |1.41             |
+|Bengaluru    |21        |46.2      |16       |28.3     |1.63             |
+|Mumbai       |9         |43.9      |15       |32.0     |1.37             |
++-------------+----------+----------+---------+---------+-----------------+
+

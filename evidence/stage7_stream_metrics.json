@@ -1,0 +1,52 @@
+[
+  {
+    batch_id: 1,
+    records: 198,
+    alerts: 99,
+    stations: 99,
+    max_event_time: ISODate('2019-10-31T19:30:00.000Z'),
+    processing_seconds: 3.87,
+    ingest_lag_seconds: 4.42,
+    processed_at: ISODate('2026-12-11T11:54:19.357Z')
+  },
+  {
+    batch_id: 2,
+    records: 1980,
+    alerts: 949,
+    stations: 99,
+    max_event_time: ISODate('2019-11-01T15:30:00.000Z'),
+    processing_seconds: 1.82,
+    ingest_lag_seconds: 2.19,
+    processed_at: ISODate('2026-12-11T11:54:22.144Z')
+  },
+  {
+    batch_id: 3,
+    records: 1980,
+    alerts: 922,
+    stations: 99,
+    max_event_time: ISODate('2019-11-02T11:30:00.000Z'),
+    processing_seconds: 1.52,
+    ingest_lag_seconds: 1.89,
+    processed_at: ISODate('2026-12-11T11:54:26.853Z')
+  },
+  {
+    batch_id: 4,
+    records: 1980,
+    alerts: 917,
+    stations: 99,
+    max_event_time: ISODate('2019-11-03T07:30:00.000Z'),
+    processing_seconds: 1.19,
+    ingest_lag_seconds: 2.2,
+    processed_at: ISODate('2026-12-11T11:54:32.183Z')
+  },
+  {
+    batch_id: 5,
+    records: 990,
+    alerts: 467,
+    stations: 99,
+    max_event_time: ISODate('2019-11-03T17:30:00.000Z'),
+    processing_seconds: 1.66,
+    ingest_lag_seconds: 4.43,
+    processed_at: ISODate('2026-12-11T11:54:36.913Z')
+  }
+]

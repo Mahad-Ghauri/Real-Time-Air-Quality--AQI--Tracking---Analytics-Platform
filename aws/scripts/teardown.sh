@@ -54,12 +54,44 @@ print(json.dumps({"Objects": o[:1000], "Quiet": True}) if o else "")' <<<"$batch
   ok "s3://$b is empty"
 }
 
+lf_last_location_blocked() {
+  awsr cloudformation describe-stack-resources --stack-name "$1" \
+    --query "StackResources[?ResourceStatus=='DELETE_FAILED'].ResourceStatusReason" --output text 2>/dev/null \
+    | grep -q "service-linked role to deregister last S3 location"
+}
+
+delete_lf_service_role() {
+  local role=AWSServiceRoleForLakeFormationDataAccess task st tries=0
+  while (( tries < 30 )); do
+    task="$(awsr iam delete-service-linked-role --role-name "$role" --query DeletionTaskId --output text 2>/dev/null)" \
+      || { ok "service-linked role $role is gone"; return 0; }
+    st=IN_PROGRESS
+    while [[ "$st" == IN_PROGRESS || "$st" == NOT_STARTED ]]; do
+      sleep 5
+      st="$(awsr iam get-service-linked-role-deletion-status --deletion-task-id "$task" --query Status --output text 2>/dev/null || echo SUCCEEDED)"
+    done
+    [[ "$st" == SUCCEEDED ]] && { ok "service-linked role $role deleted"; return 0; }
+    log "role still has active sessions; retrying in 2 minutes"
+    sleep 120; tries=$((tries + 1))
+  done
+  die "could not delete $role after an hour; rerun teardown.sh later"
+}
+
 delete_stack() {
   local s="$1"
   if ! stack_exists "$s"; then ok "stack $s does not exist"; return 0; fi
   log "deleting stack $s ..."
   awsr cloudformation delete-stack --stack-name "$s"
-  if ! awsr cloudformation wait stack-delete-complete --stack-name "$s"; then
+  if ! awsr cloudformation wait stack-delete-complete --stack-name "$s" && lf_last_location_blocked "$s"; then
+    # Lake Formation refuses to deregister the LAST registered bucket while its service-linked
+    # role exists, and the role can't be deleted while it has sessions from recent Athena/Glue
+    # use (they expire within about an hour). Delete the role (Lake Formation recreates it on
+    # the next deploy), retrying every 2 minutes, then delete the stack again.
+    warn "Lake Formation is holding the last bucket registration; deleting its service-linked role (may take up to ~1 hour)"
+    delete_lf_service_role
+    awsr cloudformation delete-stack --stack-name "$s"
+  fi
+  if ! awsr cloudformation wait stack-delete-complete --stack-name "$s" 2>/dev/null && stack_exists "$s"; then
     err "stack $s did not delete cleanly. Failed resources:"
     awsr cloudformation describe-stack-resources --stack-name "$s" \
       --query "StackResources[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId,ResourceStatusReason]" \

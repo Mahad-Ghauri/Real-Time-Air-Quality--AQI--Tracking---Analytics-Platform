@@ -1,0 +1,51 @@
+# Self-hosted open-source Grafana for the AWS build.
+# Amazon Managed Grafana is blocked by an SCP on this account type, so the same tool runs
+# locally in Docker and reads Amazon Athena and Amazon CloudWatch in ap-southeast-2.
+#
+# Do not run `docker compose up` directly: use ./start.sh. No AWS keys are stored: the AWS SDK
+# inside Grafana fetches short-lived credentials from cred_server.py on the Mac (container
+# credentials endpoint) and fetches new ones before they expire, so Grafana keeps working
+# for as long as the `aws login --profile aqi` session is valid.
+name: aqi-grafana
+
+services:
+  grafana:
+    image: grafana/grafana-oss:12.4.3
+    container_name: aqi-grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"          # local only: the container holds AWS credentials
+    env_file:
+      - .env                           # AWS_REGION, AWS_CONTAINER_AUTHORIZATION_TOKEN, admin password
+    environment:
+      # Credentials come from cred_server.py via the credproxy sidecar (shares this network
+      # namespace, so the endpoint is on loopback, which the SDK requires for plain HTTP).
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: http://127.0.0.1:9911/creds
+      # Grafana passes host env vars (the AWS_* ones above) to external plugins only when listed.
+      GF_PLUGINS_FORWARD_HOST_ENV_VARS: grafana-athena-datasource
+      GF_SECURITY_ADMIN_USER: admin
+      # Installs the Athena data source before Grafana starts, so provisioning finds it.
+      # (GF_INSTALL_PLUGINS is deprecated in Grafana 12 and ignored unless forced.)
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-athena-datasource
+      GF_AWS_ALLOWED_AUTH_PROVIDERS: default,keys,credentials
+      GF_AWS_ASSUME_ROLE_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Local-only Grafana (127.0.0.1): no lockout after wrong passwords.
+      GF_SECURITY_DISABLE_BRUTE_FORCE_LOGIN_PROTECTION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/aqi-overview.json
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    mem_limit: 512m
+
+  credproxy:
+    image: alpine/socat:1.8.0.3
+    container_name: aqi-grafana-credproxy
+    restart: unless-stopped
+    network_mode: "service:grafana"
+    command: TCP-LISTEN:9911,fork,reuseaddr,bind=127.0.0.1 TCP:host.docker.internal:9911
+    mem_limit: 32m
+
+volumes:
+  grafana-data:

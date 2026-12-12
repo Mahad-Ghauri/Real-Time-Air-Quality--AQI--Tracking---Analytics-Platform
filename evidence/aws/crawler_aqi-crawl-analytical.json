@@ -1,0 +1,72 @@
+{
+    "Crawler": {
+        "Name": "aqi-crawl-analytical",
+        "Role": "aqi-glue-role",
+        "Targets": {
+            "S3Targets": [
+                {
+                    "Path": "s3://aqi-analytical-639175160121/city_daily/",
+                    "Exclusions": [
+                        "**/_SUCCESS",
+                        "**_$folder$",
+                        "**.crc"
+                    ]
+                },
+                {
+                    "Path": "s3://aqi-analytical-639175160121/city_hourly/",
+                    "Exclusions": [
+                        "**/_SUCCESS",
+                        "**_$folder$",
+                        "**.crc"
+                    ]
+                },
+                {
+                    "Path": "s3://aqi-analytical-639175160121/station_profile/",
+                    "Exclusions": [
+                        "**/_SUCCESS",
+                        "**_$folder$",
+                        "**.crc"
+                    ]
+                }
+            ],
+            "JdbcTargets": [],
+            "MongoDBTargets": [],
+            "DynamoDBTargets": [],
+            "CatalogTargets": [],
+            "DeltaTargets": [],
+            "IcebergTargets": [],
+            "HudiTargets": [],
+            "LineageTargets": []
+        },
+        "DatabaseName": "aqi_lake",
+        "Description": "Analytical batch zone -> tables city_daily, city_hourly, station_profile",
+        "Classifiers": [],
+        "RecrawlPolicy": {
+            "RecrawlBehavior": "CRAWL_EVERYTHING"
+        },
+        "SchemaChangePolicy": {
+            "UpdateBehavior": "UPDATE_IN_DATABASE",
+            "DeleteBehavior": "LOG"
+        },
+        "LineageConfiguration": {
+            "CrawlerLineageSettings": "DISABLE"
+        },
+        "State": "READY",
+        "CrawlElapsedTime": 0,
+        "CreationTime": "2026-12-12T13:19:15+05:00",
+        "LastUpdated": "2026-12-12T13:19:15+05:00",
+        "LastCrawl": {
+            "Status": "SUCCEEDED",
+            "LogGroup": "/aws-glue/crawlers",
+            "LogStream": "aqi-crawl-analytical",
+            "MessagePrefix": "133f58c2-c936-44d2-8786-35ac5f1d575f",
+            "StartTime": "2026-12-12T14:26:36+05:00"
+        },
+        "Version": 1,
+        "Configuration": "{\"Version\":1.0,\"Grouping\":{\"TableGroupingPolicy\":\"CombineCompatibleSchemas\"}}",
+        "LakeFormationConfiguration": {
+            "UseLakeFormationCredentials": false,
+            "AccountId": ""
+        }
+    }
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "PropertyGroupId": "aqi.properties",
+    "PropertyMap": {
+      "source.type": "datagen",
+      "stream.name": "aqi-stream",
+      "stream.arn": "arn:aws:kinesis:ap-southeast-2:000000000000:stream/aqi-stream",
+      "aws.region": "ap-southeast-2",
+      "source.init.position": "TRIM_HORIZON",
+      "output.path": "file:///tmp/aqi-flink/stream/windows/",
+      "window.minutes": "60",
+      "watermark.minutes": "10",
+      "datagen.rows": "2000",
+      "local.checkpoint.interval": "5 s"
+    }
+  }
+]

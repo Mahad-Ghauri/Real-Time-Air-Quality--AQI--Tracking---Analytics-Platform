@@ -1,0 +1,826 @@
+{
+  "uid": "aqi-overview",
+  "title": "AQI Platform Overview (AWS)",
+  "description": "Batch analytics (Athena) and live pipeline health (CloudWatch) for the AQI platform.",
+  "tags": [
+    "aqi",
+    "athena",
+    "cloudwatch"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "2015-01-01T00:00:00.000Z",
+    "to": "2020-07-01T00:00:00.000Z"
+  },
+  "timepicker": {},
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Live pipeline (CloudWatch, last 3 h)",
+      "type": "link",
+      "url": "/d/aqi-live",
+      "icon": "dashboard"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "About this dashboard",
+      "description": "Where the data comes from and how to read the panels.",
+      "datasource": null,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "targets": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**AQI platform on AWS (ap-southeast-2).** Batch panels query the Glue Data Catalog database `aqi_lake` through Athena workgroup `aqi-workgroup` (CPCB hourly readings, 2015-2020). Streaming panels read the tables written by Lambda `aqi-enrich-alert` and Managed Flink `aqi-window-analytics`, refreshed by the stream crawlers after `demo_stop.sh`. Live panels (bottom) show the last 3 hours of CloudWatch metrics while `demo_start.sh` runs. Each panel's (i) icon carries its one-line insight."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Stations",
+      "description": "How many monitoring stations the cleaned batch data covers.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT COUNT(DISTINCT station_id) AS stations FROM station_profile",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Cities",
+      "description": "How many cities have at least one day of readings.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT COUNT(DISTINCT city) AS cities FROM city_daily",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "City-days Very Poor or Severe",
+      "description": "Share of all city-days whose average AQI is Very Poor or Severe: how often the air is hazardous.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT ROUND(100.0 * AVG(CASE WHEN aqi_category IN ('Very Poor', 'Severe') THEN 1 ELSE 0 END), 1) AS pct FROM city_daily WHERE aqi IS NOT NULL",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Stream alerts raised",
+      "description": "Hazardous readings (SEVERE or VERY_POOR) the Lambda flagged in the replayed stream.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT COUNT(*) AS alerts FROM enriched_events WHERE severity IS NOT NULL",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Batch analytics: analytical zone via Athena",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Q1 \u00b7 Which cities have the worst air?",
+      "description": "Cities with a year or more of data ranked by average daily AQI; the worst cities sit well above the Poor line (200) and spend a large share of days Very Poor or Severe.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT city, ROUND(AVG(aqi), 1) AS avg_aqi, ROUND(100.0 * AVG(CASE WHEN aqi_category IN ('Very Poor', 'Severe') THEN 1 ELSE 0 END), 1) AS pct_hazardous_days FROM city_daily WHERE aqi IS NOT NULL GROUP BY city HAVING COUNT(*) >= 365 ORDER BY avg_aqi DESC LIMIT 15",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "continuous-YlRd"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pct_hazardous_days"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "displayName",
+                "value": "% days Very Poor+"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#7e1f2a"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_aqi"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Average daily AQI"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "city",
+        "showValue": "auto",
+        "groupWidth": 0.8,
+        "barWidth": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        },
+        "colorByField": "avg_aqi"
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Q2 \u00b7 At what hour is PM2.5 worst? (hour-of-day heatmap)",
+      "description": "Average PM2.5 by hour of day for the 10 worst cities: the dark cells cluster late at night, when cold still air traps pollution, and fade in the afternoon.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "WITH top AS (SELECT city FROM city_daily WHERE aqi IS NOT NULL GROUP BY city HAVING COUNT(*) >= 365 ORDER BY AVG(aqi) DESC LIMIT 10) SELECT h.city, ROUND(MAX(CASE WHEN h.hour = 0 THEN h.pm2_5 END), 0) AS \"00\", ROUND(MAX(CASE WHEN h.hour = 1 THEN h.pm2_5 END), 0) AS \"01\", ROUND(MAX(CASE WHEN h.hour = 2 THEN h.pm2_5 END), 0) AS \"02\", ROUND(MAX(CASE WHEN h.hour = 3 THEN h.pm2_5 END), 0) AS \"03\", ROUND(MAX(CASE WHEN h.hour = 4 THEN h.pm2_5 END), 0) AS \"04\", ROUND(MAX(CASE WHEN h.hour = 5 THEN h.pm2_5 END), 0) AS \"05\", ROUND(MAX(CASE WHEN h.hour = 6 THEN h.pm2_5 END), 0) AS \"06\", ROUND(MAX(CASE WHEN h.hour = 7 THEN h.pm2_5 END), 0) AS \"07\", ROUND(MAX(CASE WHEN h.hour = 8 THEN h.pm2_5 END), 0) AS \"08\", ROUND(MAX(CASE WHEN h.hour = 9 THEN h.pm2_5 END), 0) AS \"09\", ROUND(MAX(CASE WHEN h.hour = 10 THEN h.pm2_5 END), 0) AS \"10\", ROUND(MAX(CASE WHEN h.hour = 11 THEN h.pm2_5 END), 0) AS \"11\", ROUND(MAX(CASE WHEN h.hour = 12 THEN h.pm2_5 END), 0) AS \"12\", ROUND(MAX(CASE WHEN h.hour = 13 THEN h.pm2_5 END), 0) AS \"13\", ROUND(MAX(CASE WHEN h.hour = 14 THEN h.pm2_5 END), 0) AS \"14\", ROUND(MAX(CASE WHEN h.hour = 15 THEN h.pm2_5 END), 0) AS \"15\", ROUND(MAX(CASE WHEN h.hour = 16 THEN h.pm2_5 END), 0) AS \"16\", ROUND(MAX(CASE WHEN h.hour = 17 THEN h.pm2_5 END), 0) AS \"17\", ROUND(MAX(CASE WHEN h.hour = 18 THEN h.pm2_5 END), 0) AS \"18\", ROUND(MAX(CASE WHEN h.hour = 19 THEN h.pm2_5 END), 0) AS \"19\", ROUND(MAX(CASE WHEN h.hour = 20 THEN h.pm2_5 END), 0) AS \"20\", ROUND(MAX(CASE WHEN h.hour = 21 THEN h.pm2_5 END), 0) AS \"21\", ROUND(MAX(CASE WHEN h.hour = 22 THEN h.pm2_5 END), 0) AS \"22\", ROUND(MAX(CASE WHEN h.hour = 23 THEN h.pm2_5 END), 0) AS \"23\" FROM city_hourly h JOIN top t ON h.city = t.city GROUP BY h.city ORDER BY AVG(h.pm2_5) DESC",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": {
+            "align": "center",
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            },
+            "width": 34
+          },
+          "color": {
+            "mode": "continuous-YlRd"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "city"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Q1 \u00b7 When in the year is it worst? (monthly trend)",
+      "description": "Monthly average AQI for the five worst cities: every winter (Nov-Jan) spikes and every monsoon (Jul-Sep) dips, and spring 2020 drops sharply with the COVID-19 lockdown.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 0,
+          "rawSQL": "WITH top AS (SELECT city FROM city_daily WHERE aqi IS NOT NULL GROUP BY city HAVING COUNT(*) >= 365 ORDER BY AVG(aqi) DESC LIMIT 5) SELECT CAST(date_trunc('month', CAST(d.\"date\" AS date)) AS timestamp) AS time, d.city, ROUND(AVG(d.aqi), 0) AS avg_aqi FROM city_daily d JOIN top t ON d.city = t.city WHERE d.aqi IS NOT NULL GROUP BY 1, 2 ORDER BY 1",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "displayName": "${__field.labels.city}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Q1 \u00b7 Which stations are hazardous most often?",
+      "description": "Share of each station's hourly readings that are Very Poor or Severe: a handful of stations, mostly in the Indo-Gangetic plain, are hazardous for a large fraction of all hours.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT concat(station_id, ' \u00b7 ', city) AS station, pct_hazardous_hours FROM station_profile WHERE pct_hazardous_hours IS NOT NULL ORDER BY pct_hazardous_hours DESC LIMIT 15",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "displayName": "% hours Very Poor or Severe",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d6402b"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "station",
+        "showValue": "auto",
+        "groupWidth": 0.8,
+        "barWidth": 0.9,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Streaming results: stream tables via Athena (run demo_stop.sh to refresh the catalog)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Latest Flink windows (1-hour tumbling, per station)",
+      "description": "Newest hourly window aggregates written by Managed Flink: the stations with the highest window AQI are the ones about to raise alerts.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT * FROM stream_windows ORDER BY window_start DESC LIMIT 50",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(avg_aqi|max_aqi)$"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 101
+                    },
+                    {
+                      "color": "orange",
+                      "value": 201
+                    },
+                    {
+                      "color": "red",
+                      "value": 301
+                    },
+                    {
+                      "color": "dark-red",
+                      "value": 401
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Latest alerts (Lambda \u2192 SNS)",
+      "description": "Most recent hazardous readings the enrichment Lambda flagged and sent to SNS: SEVERE means AQI above 400 or PM2.5 above 250 \u00b5g/m\u00b3.",
+      "datasource": {
+        "type": "grafana-athena-datasource",
+        "uid": "aqi-athena"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-athena-datasource",
+            "uid": "aqi-athena"
+          },
+          "format": 1,
+          "rawSQL": "SELECT event_time, city, station_id, aqi, pm2_5, aqi_category, severity FROM enriched_events WHERE severity IS NOT NULL ORDER BY event_time DESC LIMIT 50",
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default",
+            "resultReuseEnabled": false
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "severity"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "SEVERE": {
+                        "color": "dark-red",
+                        "index": 0
+                      },
+                      "VERY_POOR": {
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

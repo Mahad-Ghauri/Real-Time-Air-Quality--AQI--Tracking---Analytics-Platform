@@ -20,3 +20,14 @@ venv/
 
 # Local environment
 .env
+
+# AWS build (aws/): runtime credentials, build outputs, generated sample data.
+# evidence/aws/ (CSV, JSON, txt) stays committed on purpose.
+aws/grafana/.env
+aws/grafana/.env.*
+aws/flink/build/
+aws/flink/lib/
+aws/**/*.zip
+data/sample/
+aws/grafana/.cred_token
+aws/grafana/.cred_server.*

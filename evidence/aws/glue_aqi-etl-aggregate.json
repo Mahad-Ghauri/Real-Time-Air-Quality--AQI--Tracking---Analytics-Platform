@@ -1,0 +1,23 @@
+{
+    "JobRun": {
+        "Id": "jr_3a1a999359237be1bc400aac4676243ed1467af3f9e0f92d8303788eb6cb75ce",
+        "Attempt": 0,
+        "JobName": "aqi-etl-aggregate",
+        "JobMode": "SCRIPT",
+        "JobRunQueuingEnabled": false,
+        "StartedOn": "2026-12-12T14:25:23.461000+05:00",
+        "LastModifiedOn": "2026-12-12T14:26:28.727000+05:00",
+        "CompletedOn": "2026-12-12T14:26:28.727000+05:00",
+        "JobRunState": "SUCCEEDED",
+        "PredecessorRuns": [],
+        "AllocatedCapacity": 2,
+        "ExecutionTime": 61,
+        "Timeout": 15,
+        "MaxCapacity": 2.0,
+        "WorkerType": "G.1X",
+        "NumberOfWorkers": 2,
+        "LogGroupName": "/aws-glue/jobs",
+        "GlueVersion": "4.0",
+        "DPUSeconds": 123.0
+    }
+}

@@ -1,0 +1,967 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AQI platform data lake (stack aqi-datalake, deploy in ap-southeast-2 only) - S3 raw/curated/analytical/artifacts
+  zones, Glue catalog aqi_lake with crawlers and two on-demand batch ETL jobs, a least-privilege Glue role, Lake
+  Formation (admin, registered zone buckets, grants) and an Athena workgroup with the 6 analytical named queries.
+  Nothing here bills per hour; jobs and crawlers run only on demand. Required parameter LakeAdminRoleArn = ARN of the
+  IAM role that deploys this stack (run: aws sts get-caller-identity, then use the role ARN incl. its path).
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: S3 zones -> Glue ETL (raw csv -> curated parquet -> analytical parquet) -> crawlers/catalog -> Athena; stack 2 (aqi-streaming) imports exports
+    must:
+      - region ap-southeast-2 only
+      - $0 budget - no schedules, no per-hour resources, jobs G.1X x2 timeout 15m
+      - export names/values are a contract with aqi-streaming; never rename while imported
+      - LF default perms stay IAM_ALLOWED_PRINCIPALS so IAM access keeps working
+    ref:
+      - at: aws/ARCHITECTURE.md
+        has: names, S3 layout, exports, cost rules
+        scope: shared
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: aqi
+    AllowedPattern: "^[a-z][a-z0-9]{1,15}$"
+    Description: Name prefix for every resource (lower-case letters/digits; also used in the Glue database name <ProjectName>_lake).
+  LakeAdminRoleArn:
+    Type: String
+    AllowedPattern: "^arn:aws:iam::[0-9]{12}:role/.+$"
+    Description: >-
+      ARN of the IAM role that deploys this stack; it is appended as Lake Formation data lake administrator
+      (e.g. arn:aws:iam::<account>:role/managed/AccountFullAccessRole). Must be the deploying role, otherwise the
+      Lake Formation grants in this stack fail.
+
+Resources:
+  # ---------------------------------------------------------------- S3 zones
+  RawBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: raw zone - Kaggle csv (batch/) + Firehose gzip json (stream/events/). no versioning so teardown can empty it cheaply
+        must: [name = <proj>-raw-<acct> (exported), Delete policy per cost rules]
+    Properties:
+      BucketName: !Sub "${ProjectName}-raw-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  CuratedBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: curated zone - station_hour parquet (etl_clean), stream/enriched (Lambda), stream/readings (Glue streaming)
+        must: [name = <proj>-curated-<acct> (exported)]
+    Properties:
+      BucketName: !Sub "${ProjectName}-curated-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  AnalyticalBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: analytical zone - city_daily/city_hourly/station_profile (etl_aggregate), stream/windows (Flink)
+        must: [name = <proj>-analytical-<acct> (exported)]
+    Properties:
+      BucketName: !Sub "${ProjectName}-analytical-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: glue-scripts/, lambda/, flink/ code + athena-results/, glue-temp/ scratch + reports/
+        must: [athena-results/ & glue-temp/ expire after 7d (cost rule)]
+    Properties:
+      BucketName: !Sub "${ProjectName}-artifacts-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-athena-results
+            Status: Enabled
+            Prefix: athena-results/
+            ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: expire-glue-temp
+            Status: Enabled
+            Prefix: glue-temp/
+            ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  RawBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RawBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt RawBucket.Arn, !Sub "${RawBucket.Arn}/*"]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  CuratedBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CuratedBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt CuratedBucket.Arn, !Sub "${CuratedBucket.Arn}/*"]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  AnalyticalBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AnalyticalBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt AnalyticalBucket.Arn, !Sub "${AnalyticalBucket.Arn}/*"]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt ArtifactsBucket.Arn, !Sub "${ArtifactsBucket.Arn}/*"]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- IAM
+  GlueRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: one role for batch jobs, crawlers and the stack-2 Glue streaming job (exported). inline least-privilege instead of AWSGlueServiceRole (glue:* on *)
+        must:
+          - kinesis read on stream/aqi-stream (stack-2 streaming job depends on it)
+          - lakeformation:GetDataAccess (LF-registered buckets)
+    Properties:
+      RoleName: !Sub "${ProjectName}-glue-role"
+      Description: Glue batch/streaming jobs and crawlers for the AQI data lake
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: glue.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: s3-lake-zones
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListZoneBuckets
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation]
+                Resource:
+                  - !GetAtt RawBucket.Arn
+                  - !GetAtt CuratedBucket.Arn
+                  - !GetAtt AnalyticalBucket.Arn
+                  - !GetAtt ArtifactsBucket.Arn
+              - Sid: ReadWriteZoneObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub "${RawBucket.Arn}/*"
+                  - !Sub "${CuratedBucket.Arn}/*"
+                  - !Sub "${AnalyticalBucket.Arn}/*"
+                  - !Sub "${ArtifactsBucket.Arn}/*"
+        - PolicyName: glue-catalog
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CatalogReadWriteLakeDb
+                Effect: Allow
+                Action:
+                  - glue:GetDatabase
+                  - glue:GetDatabases
+                  - glue:GetTable
+                  - glue:GetTables
+                  - glue:GetTableVersion
+                  - glue:GetTableVersions
+                  - glue:CreateTable
+                  - glue:UpdateTable
+                  - glue:GetPartition
+                  - glue:GetPartitions
+                  - glue:BatchGetPartition
+                  - glue:CreatePartition
+                  - glue:BatchCreatePartition
+                  - glue:UpdatePartition
+                  - glue:BatchUpdatePartition
+                  - glue:DeletePartition
+                  - glue:BatchDeletePartition
+                  - glue:GetUserDefinedFunctions
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${ProjectName}_lake"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${ProjectName}_lake/*"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:userDefinedFunction/${ProjectName}_lake/*"
+              - Sid: CatalogReadDefaultDb
+                Effect: Allow
+                Action: [glue:GetDatabase, glue:GetTables]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/default"
+        - PolicyName: kinesis-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadAqiStream
+                Effect: Allow
+                Action: [kinesis:Get*, kinesis:Describe*, kinesis:List*, kinesis:SubscribeToShard]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:kinesis:${AWS::Region}:${AWS::AccountId}:stream/aqi-stream"
+                  - !Sub "arn:${AWS::Partition}:kinesis:${AWS::Region}:${AWS::AccountId}:stream/aqi-stream/consumer/*"
+        - PolicyName: logs-metrics-lakeformation
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: GlueLogs
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*"
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*:log-stream:*"
+              - Sid: GlueJobMetrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: Glue
+              - Sid: LakeFormationCredentialVending
+                Effect: Allow
+                Action: lakeformation:GetDataAccess
+                Resource: "*"
+
+  # ---------------------------------------------------------------- Lake Formation
+  LakeSettings:
+    Type: AWS::LakeFormation::DataLakeSettings
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: demo LF - deploying role becomes LF admin (APPEND keeps any existing admins)
+        must:
+          - defaults stay IAM_ALLOWED_PRINCIPALS ALL else IAM-only access (Athena, Glue, Lambda) breaks
+          - admin must be the deploying role - PrincipalPermissions below need LF admin
+    Properties:
+      MutationType: APPEND
+      Admins:
+        - DataLakePrincipalIdentifier: !Ref LakeAdminRoleArn
+      CreateDatabaseDefaultPermissions:
+        - Principal:
+            DataLakePrincipalIdentifier: IAM_ALLOWED_PRINCIPALS
+          Permissions: [ALL]
+      CreateTableDefaultPermissions:
+        - Principal:
+            DataLakePrincipalIdentifier: IAM_ALLOWED_PRINCIPALS
+          Permissions: [ALL]
+
+  RawLocation:
+    Type: AWS::LakeFormation::Resource
+    DependsOn: LakeSettings
+    Properties:
+      ResourceArn: !GetAtt RawBucket.Arn
+      UseServiceLinkedRole: true
+
+  # Registrations run one after another: each one rewrites the Lake Formation
+  # service-linked role's S3 policy, and parallel registrations overwrite each other.
+  CuratedLocation:
+    Type: AWS::LakeFormation::Resource
+    DependsOn: [LakeSettings, RawLocation]
+    Properties:
+      ResourceArn: !GetAtt CuratedBucket.Arn
+      UseServiceLinkedRole: true
+
+  AnalyticalLocation:
+    Type: AWS::LakeFormation::Resource
+    DependsOn: [LakeSettings, CuratedLocation]
+    Properties:
+      ResourceArn: !GetAtt AnalyticalBucket.Arn
+      UseServiceLinkedRole: true
+
+  GlueRoleDatabaseGrant:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: LakeSettings
+    Properties:
+      Catalog: !Ref AWS::AccountId
+      Principal:
+        DataLakePrincipalIdentifier: !GetAtt GlueRole.Arn
+      Resource:
+        Database:
+          CatalogId: !Ref AWS::AccountId
+          Name: !Ref GlueDatabase
+      Permissions: [ALL]
+      PermissionsWithGrantOption: []
+
+  GlueRoleTablesGrant:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: LakeSettings
+    Properties:
+      Catalog: !Ref AWS::AccountId
+      Principal:
+        DataLakePrincipalIdentifier: !GetAtt GlueRole.Arn
+      Resource:
+        Table:
+          CatalogId: !Ref AWS::AccountId
+          DatabaseName: !Ref GlueDatabase
+          TableWildcard: {}
+      Permissions: [ALL]
+      PermissionsWithGrantOption: []
+
+  GlueRoleRawLocationGrant:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: [LakeSettings, RawLocation]
+    Properties:
+      Catalog: !Ref AWS::AccountId
+      Principal:
+        DataLakePrincipalIdentifier: !GetAtt GlueRole.Arn
+      Resource:
+        DataLocation:
+          CatalogId: !Ref AWS::AccountId
+          ResourceArn: !GetAtt RawBucket.Arn
+      Permissions: [DATA_LOCATION_ACCESS]
+      PermissionsWithGrantOption: []
+
+  GlueRoleCuratedLocationGrant:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: [LakeSettings, CuratedLocation]
+    Properties:
+      Catalog: !Ref AWS::AccountId
+      Principal:
+        DataLakePrincipalIdentifier: !GetAtt GlueRole.Arn
+      Resource:
+        DataLocation:
+          CatalogId: !Ref AWS::AccountId
+          ResourceArn: !GetAtt CuratedBucket.Arn
+      Permissions: [DATA_LOCATION_ACCESS]
+      PermissionsWithGrantOption: []
+
+  GlueRoleAnalyticalLocationGrant:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: [LakeSettings, AnalyticalLocation]
+    Properties:
+      Catalog: !Ref AWS::AccountId
+      Principal:
+        DataLakePrincipalIdentifier: !GetAtt GlueRole.Arn
+      Resource:
+        DataLocation:
+          CatalogId: !Ref AWS::AccountId
+          ResourceArn: !GetAtt AnalyticalBucket.Arn
+      Permissions: [DATA_LOCATION_ACCESS]
+      PermissionsWithGrantOption: []
+
+  # ---------------------------------------------------------------- Glue catalog
+  GlueDatabase:
+    Type: AWS::Glue::Database
+    DependsOn: LakeSettings
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: created after LF settings so it inherits IAM_ALLOWED_PRINCIPALS default grant
+        must: [name aqi_lake (exported, used by Athena/Grafana/stack 2)]
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Sub "${ProjectName}_lake"
+        Description: AQI data lake - curated/analytical batch tables and stream tables
+
+  # Stream tables are defined explicitly because an S3-target crawler always names a table after its folder
+  # (events, enriched, readings, windows) and the contract needs raw_events, enriched_events, stream_readings,
+  # stream_windows. The crawlers below use these as catalog targets: they add partitions and merge new columns.
+  RawEventsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: raw_events
+        Description: Raw Kinesis events delivered by Firehose (GZIP JSON lines)
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          compressionType: gzip
+          EXTERNAL: "TRUE"
+        PartitionKeys:
+          - {Name: year, Type: string}
+          - {Name: month, Type: string}
+          - {Name: day, Type: string}
+        StorageDescriptor:
+          Location: !Sub "s3://${RawBucket}/stream/events/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          Compressed: true
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              ignore.malformed.json: "true"
+          Columns:
+            - {Name: station_id, Type: string}
+            - {Name: event_time, Type: string}
+            - {Name: pm2_5, Type: double}
+            - {Name: pm10, Type: double}
+            - {Name: "no", Type: double}
+            - {Name: no2, Type: double}
+            - {Name: nox, Type: double}
+            - {Name: nh3, Type: double}
+            - {Name: co, Type: double}
+            - {Name: so2, Type: double}
+            - {Name: o3, Type: double}
+            - {Name: benzene, Type: double}
+            - {Name: toluene, Type: double}
+            - {Name: xylene, Type: double}
+            - {Name: aqi, Type: double}
+
+  EnrichedEventsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: enriched_events
+        Description: Lambda-enriched events (JSON lines) - extra Lambda fields are merged in by aqi-crawl-stream-out
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          compressionType: none
+          EXTERNAL: "TRUE"
+        PartitionKeys:
+          - {Name: year, Type: string}
+          - {Name: month, Type: string}
+          - {Name: day, Type: string}
+        StorageDescriptor:
+          Location: !Sub "s3://${CuratedBucket}/stream/enriched/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              ignore.malformed.json: "true"
+          Columns:
+            - {Name: station_id, Type: string}
+            - {Name: event_time, Type: string}
+            - {Name: pm2_5, Type: double}
+            - {Name: pm10, Type: double}
+            - {Name: "no", Type: double}
+            - {Name: no2, Type: double}
+            - {Name: nox, Type: double}
+            - {Name: nh3, Type: double}
+            - {Name: co, Type: double}
+            - {Name: so2, Type: double}
+            - {Name: o3, Type: double}
+            - {Name: benzene, Type: double}
+            - {Name: toluene, Type: double}
+            - {Name: xylene, Type: double}
+            - {Name: aqi, Type: double}
+            - {Name: station_name, Type: string}
+            - {Name: city, Type: string}
+            - {Name: state, Type: string}
+            - {Name: aqi_category, Type: string}
+            - {Name: severity, Type: string}
+            - {Name: ingest_time, Type: string}
+
+  StreamReadingsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: stream_readings
+        Description: Cleaned events from Glue streaming job aqi-stream-etl (Parquet, schema of aws/glue/stream_etl.py)
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          compressionType: none
+          EXTERNAL: "TRUE"
+        PartitionKeys:
+          - {Name: ingest_date, Type: string}
+        StorageDescriptor:
+          Location: !Sub "s3://${CuratedBucket}/stream/readings/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: station_id, Type: string}
+            - {Name: event_time, Type: timestamp}
+            - {Name: pm2_5, Type: double}
+            - {Name: pm10, Type: double}
+            - {Name: "no", Type: double}
+            - {Name: no2, Type: double}
+            - {Name: nox, Type: double}
+            - {Name: nh3, Type: double}
+            - {Name: co, Type: double}
+            - {Name: so2, Type: double}
+            - {Name: o3, Type: double}
+            - {Name: benzene, Type: double}
+            - {Name: toluene, Type: double}
+            - {Name: xylene, Type: double}
+            - {Name: aqi, Type: double}
+            - {Name: kinesis_arrival_time, Type: timestamp}
+            - {Name: ingest_time, Type: timestamp}
+
+  StreamWindowsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GlueDatabase
+      TableInput:
+        Name: stream_windows
+        Description: 1-hour tumbling-window aggregates per station from Managed Flink (JSON lines, schema of aws/flink/main.py)
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          compressionType: none
+          EXTERNAL: "TRUE"
+        StorageDescriptor:
+          Location: !Sub "s3://${AnalyticalBucket}/stream/windows/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              ignore.malformed.json: "true"
+          Columns:
+            - {Name: station_id, Type: string}
+            - {Name: window_start, Type: string}
+            - {Name: window_end, Type: string}
+            - {Name: avg_aqi, Type: double}
+            - {Name: max_aqi, Type: double}
+            - {Name: avg_pm2_5, Type: double}
+            - {Name: readings, Type: bigint}
+
+  # ---------------------------------------------------------------- Glue crawlers (on demand, no schedule)
+  CuratedCrawler:
+    Type: AWS::Glue::Crawler
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: S3 target - table name = folder name station_hour; one schema per include path
+        must: [no Schedule (cost)]
+    Properties:
+      Name: !Sub "${ProjectName}-crawl-curated"
+      Description: Curated batch zone -> table station_hour (partition year)
+      Role: !GetAtt GlueRole.Arn
+      DatabaseName: !Ref GlueDatabase
+      Targets:
+        S3Targets:
+          - Path: !Sub "s3://${CuratedBucket}/station_hour/"
+            Exclusions: ["**/_SUCCESS", "**_$folder$", "**.crc"]
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: LOG
+      RecrawlPolicy:
+        RecrawlBehavior: CRAWL_EVERYTHING
+      Configuration: '{"Version":1.0,"Grouping":{"TableGroupingPolicy":"CombineCompatibleSchemas"},"CrawlerOutput":{"Partitions":{"AddOrUpdateBehavior":"InheritFromTable"}}}'
+
+  AnalyticalCrawler:
+    Type: AWS::Glue::Crawler
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: three S3 include paths -> tables city_daily, city_hourly, station_profile (folder names)
+        must: [no Schedule (cost), do not add stream/windows here (explicit table)]
+    Properties:
+      Name: !Sub "${ProjectName}-crawl-analytical"
+      Description: Analytical batch zone -> tables city_daily, city_hourly, station_profile
+      Role: !GetAtt GlueRole.Arn
+      DatabaseName: !Ref GlueDatabase
+      Targets:
+        S3Targets:
+          - Path: !Sub "s3://${AnalyticalBucket}/city_daily/"
+            Exclusions: ["**/_SUCCESS", "**_$folder$", "**.crc"]
+          - Path: !Sub "s3://${AnalyticalBucket}/city_hourly/"
+            Exclusions: ["**/_SUCCESS", "**_$folder$", "**.crc"]
+          - Path: !Sub "s3://${AnalyticalBucket}/station_profile/"
+            Exclusions: ["**/_SUCCESS", "**_$folder$", "**.crc"]
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: LOG
+      RecrawlPolicy:
+        RecrawlBehavior: CRAWL_EVERYTHING
+      Configuration: '{"Version":1.0,"Grouping":{"TableGroupingPolicy":"CombineCompatibleSchemas"}}'
+
+  RawStreamCrawler:
+    Type: AWS::Glue::Crawler
+    DependsOn: RawEventsTable
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: catalog target keeps exact name raw_events; crawler only adds partitions / merges new columns
+        must: [catalog targets require DeleteBehavior LOG]
+    Properties:
+      Name: !Sub "${ProjectName}-crawl-raw-stream"
+      Description: Raw stream zone (Firehose) -> partitions of table raw_events
+      Role: !GetAtt GlueRole.Arn
+      Targets:
+        CatalogTargets:
+          - DatabaseName: !Ref GlueDatabase
+            Tables: [raw_events]
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: LOG
+      Configuration: '{"Version":1.0,"CrawlerOutput":{"Partitions":{"AddOrUpdateBehavior":"InheritFromTable"},"Tables":{"AddOrUpdateBehavior":"MergeNewColumns"}}}'
+
+  StreamOutCrawler:
+    Type: AWS::Glue::Crawler
+    DependsOn: [EnrichedEventsTable, StreamReadingsTable, StreamWindowsTable]
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: catalog targets keep exact names enriched_events, stream_readings, stream_windows
+        must: [catalog targets require DeleteBehavior LOG]
+    Properties:
+      Name: !Sub "${ProjectName}-crawl-stream-out"
+      Description: Stream outputs (Lambda, Glue streaming, Flink) -> enriched_events, stream_readings, stream_windows
+      Role: !GetAtt GlueRole.Arn
+      Targets:
+        CatalogTargets:
+          - DatabaseName: !Ref GlueDatabase
+            Tables: [enriched_events, stream_readings, stream_windows]
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: LOG
+      Configuration: '{"Version":1.0,"CrawlerOutput":{"Partitions":{"AddOrUpdateBehavior":"InheritFromTable"},"Tables":{"AddOrUpdateBehavior":"MergeNewColumns"}}}'
+
+  # ---------------------------------------------------------------- Glue batch jobs (on demand)
+  EtlCleanJob:
+    Type: AWS::Glue::Job
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: raw csv -> curated station_hour parquet (RDD validation + DataFrame cleaning/enrichment)
+        must: [G.1X x2, Timeout 15 (cost), script at s3://<artifacts>/glue-scripts/etl_clean.py]
+    Properties:
+      Name: !Sub "${ProjectName}-etl-clean"
+      Description: Raw CSV -> curated station_hour (Parquet, partitioned by year)
+      Role: !GetAtt GlueRole.Arn
+      GlueVersion: "4.0"
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Timeout: 15
+      MaxRetries: 0
+      ExecutionProperty:
+        MaxConcurrentRuns: 1
+      Command:
+        Name: glueetl
+        PythonVersion: "3"
+        ScriptLocation: !Sub "s3://${ArtifactsBucket}/glue-scripts/etl_clean.py"
+      DefaultArguments:
+        "--job-language": python
+        "--RAW_BUCKET": !Ref RawBucket
+        "--CURATED_BUCKET": !Ref CuratedBucket
+        "--ANALYTICAL_BUCKET": !Ref AnalyticalBucket
+        "--ARTIFACTS_BUCKET": !Ref ArtifactsBucket
+        "--TempDir": !Sub "s3://${ArtifactsBucket}/glue-temp/"
+        "--enable-continuous-cloudwatch-log": "true"
+        "--job-bookmark-option": job-bookmark-disable
+
+  EtlAggregateJob:
+    Type: AWS::Glue::Job
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: curated station_hour -> analytical city_daily, city_hourly, station_profile
+        must: [G.1X x2, Timeout 15 (cost), run after etl-clean]
+    Properties:
+      Name: !Sub "${ProjectName}-etl-aggregate"
+      Description: Curated station_hour -> analytical city_daily, city_hourly, station_profile (Parquet)
+      Role: !GetAtt GlueRole.Arn
+      GlueVersion: "4.0"
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Timeout: 15
+      MaxRetries: 0
+      ExecutionProperty:
+        MaxConcurrentRuns: 1
+      Command:
+        Name: glueetl
+        PythonVersion: "3"
+        ScriptLocation: !Sub "s3://${ArtifactsBucket}/glue-scripts/etl_aggregate.py"
+      DefaultArguments:
+        "--job-language": python
+        "--RAW_BUCKET": !Ref RawBucket
+        "--CURATED_BUCKET": !Ref CuratedBucket
+        "--ANALYTICAL_BUCKET": !Ref AnalyticalBucket
+        "--ARTIFACTS_BUCKET": !Ref ArtifactsBucket
+        "--TempDir": !Sub "s3://${ArtifactsBucket}/glue-temp/"
+        "--enable-continuous-cloudwatch-log": "true"
+        "--job-bookmark-option": job-bookmark-disable
+
+  # ---------------------------------------------------------------- Athena
+  AthenaWorkgroup:
+    Type: AWS::Athena::WorkGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: enforced results location + 1 GB scan cap keeps queries ~free
+        must: [name aqi-workgroup (exported, Grafana uses it), RecursiveDeleteOption so stack delete works]
+    Properties:
+      Name: !Sub "${ProjectName}-workgroup"
+      Description: AQI data lake queries (results expire after 7 days)
+      State: ENABLED
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 1073741824
+        PublishCloudWatchMetricsEnabled: false
+        EngineVersion:
+          SelectedEngineVersion: Athena engine version 3
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${ArtifactsBucket}/athena-results/"
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+
+  # Named queries: QueryString bodies are copied verbatim from aws/athena/queries.sql - keep in sync.
+  NamedQueryQ1:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q1: Most hazardous cities"
+      Description: "Q1 - Most hazardous cities (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          SELECT city,
+                 COUNT(*) AS days,
+                 ROUND(AVG(aqi), 1) AS avg_aqi,
+                 ROUND(100 * AVG(CASE WHEN aqi_category IN ('Very Poor', 'Severe') THEN 1.0 ELSE 0.0 END), 1) AS pct_hazardous_days,
+                 ROUND(AVG(pm2_5), 1) AS avg_pm2_5
+          FROM city_daily
+          WHERE aqi IS NOT NULL
+          GROUP BY city
+          HAVING COUNT(*) >= 365
+          ORDER BY avg_aqi DESC
+          LIMIT 10;
+
+  NamedQueryQ2:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q2: Average AQI by season (top 10 cities)"
+      Description: "Q2 - Average AQI by season (top 10 cities) (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          WITH top_cities AS (
+            SELECT city, AVG(aqi) AS avg_aqi
+            FROM city_daily
+            WHERE aqi IS NOT NULL
+            GROUP BY city
+            HAVING COUNT(*) >= 365
+            ORDER BY avg_aqi DESC
+            LIMIT 10)
+          SELECT d.city,
+                 ROUND(AVG(CASE WHEN d.season = 'Winter' THEN d.aqi END), 0) AS winter,
+                 ROUND(AVG(CASE WHEN d.season = 'Summer' THEN d.aqi END), 0) AS summer,
+                 ROUND(AVG(CASE WHEN d.season = 'Monsoon' THEN d.aqi END), 0) AS monsoon,
+                 ROUND(AVG(CASE WHEN d.season = 'Post-Monsoon' THEN d.aqi END), 0) AS post_monsoon
+          FROM city_daily d
+          JOIN top_cities t ON d.city = t.city
+          GROUP BY d.city
+          ORDER BY winter DESC;
+
+  NamedQueryQ3:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q3: Worst and best hour of the day for PM2.5"
+      Description: "Q3 - Worst and best hour of the day for PM2.5 (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          WITH hourly AS (
+            SELECT city, "hour", AVG(pm2_5) AS pm25, COUNT(*) AS n
+            FROM station_hour
+            WHERE pm2_5 IS NOT NULL
+            GROUP BY city, "hour"),
+          ranked AS (
+            SELECT city, "hour", pm25, n,
+                   RANK() OVER (PARTITION BY city ORDER BY pm25 DESC) AS worst_rank,
+                   RANK() OVER (PARTITION BY city ORDER BY pm25 ASC) AS best_rank
+            FROM hourly
+            WHERE n >= 500)
+          SELECT w.city,
+                 w."hour" AS worst_hour, ROUND(w.pm25, 1) AS worst_pm25,
+                 b."hour" AS best_hour, ROUND(b.pm25, 1) AS best_pm25,
+                 ROUND(w.pm25 / b.pm25, 2) AS peak_to_low_ratio
+          FROM ranked w
+          JOIN ranked b ON w.city = b.city
+          WHERE w.worst_rank = 1 AND b.best_rank = 1
+          ORDER BY worst_pm25 DESC
+          LIMIT 15;
+
+  NamedQueryQ4:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q4: Pollutants driving hazardous hours"
+      Description: "Q4 - Pollutants driving hazardous hours (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          SELECT dominant_pollutant,
+                 COUNT(*) AS hazardous_hours,
+                 ROUND(100 * CAST(COUNT(*) AS DOUBLE) / SUM(COUNT(*)) OVER (), 2) AS pct_of_hazardous_hours,
+                 ROUND(AVG(dominant_ratio), 2) AS avg_times_safe_limit
+          FROM station_hour
+          WHERE aqi_category IN ('Very Poor', 'Severe') AND dominant_pollutant IS NOT NULL
+          GROUP BY dominant_pollutant
+          ORDER BY hazardous_hours DESC;
+
+  NamedQueryQ5:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q5: Pollutant levels on hazardous vs good hours"
+      Description: "Q5 - Pollutant levels on hazardous vs good hours (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          SELECT CASE WHEN aqi_category IN ('Very Poor', 'Severe') THEN 'Hazardous'
+                      WHEN aqi_category IN ('Good', 'Satisfactory') THEN 'Good/Satisfactory'
+                      ELSE 'Moderate/Poor' END AS air_class,
+                 COUNT(*) AS hours,
+                 ROUND(AVG(pm2_5), 1) AS avg_pm2_5, ROUND(AVG(pm10), 1) AS avg_pm10,
+                 ROUND(AVG(no2), 1) AS avg_no2, ROUND(AVG(co), 2) AS avg_co,
+                 ROUND(AVG(so2), 1) AS avg_so2, ROUND(AVG(o3), 1) AS avg_o3
+          FROM station_hour
+          WHERE aqi_category IS NOT NULL
+          GROUP BY CASE WHEN aqi_category IN ('Very Poor', 'Severe') THEN 'Hazardous'
+                        WHEN aqi_category IN ('Good', 'Satisfactory') THEN 'Good/Satisfactory'
+                        ELSE 'Moderate/Poor' END
+          ORDER BY avg_pm2_5 DESC;
+
+  NamedQueryQ6:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Name: "Q6: 2020 lockdown vs same window in 2019"
+      Description: "Q6 - 2020 lockdown vs same window in 2019 (from aws/athena/queries.sql)"
+      Database: !Ref GlueDatabase
+      WorkGroup: !Ref AthenaWorkgroup
+      QueryString: |
+          SELECT city,
+                 ROUND(AVG(CASE WHEN year = 2019 THEN aqi END), 1) AS aqi_2019,
+                 ROUND(AVG(CASE WHEN year = 2020 THEN aqi END), 1) AS aqi_2020_lockdown,
+                 ROUND(100 * (AVG(CASE WHEN year = 2020 THEN aqi END) /
+                              AVG(CASE WHEN year = 2019 THEN aqi END) - 1), 1) AS pct_change
+          FROM city_daily
+          WHERE year IN (2019, 2020)
+            AND (month = 4 OR month = 5 OR (month = 3 AND DAY("date") >= 25))
+          GROUP BY city
+          HAVING COUNT(CASE WHEN year = 2019 THEN 1 END) > 30
+             AND COUNT(CASE WHEN year = 2020 THEN 1 END) > 30
+          ORDER BY pct_change;
+
+Outputs:
+  RawBucket:
+    Description: Raw zone bucket
+    Value: !Ref RawBucket
+    Export:
+      Name: !Sub "${ProjectName}-RawBucket"
+  CuratedBucket:
+    Description: Curated zone bucket
+    Value: !Ref CuratedBucket
+    Export:
+      Name: !Sub "${ProjectName}-CuratedBucket"
+  AnalyticalBucket:
+    Description: Analytical zone bucket
+    Value: !Ref AnalyticalBucket
+    Export:
+      Name: !Sub "${ProjectName}-AnalyticalBucket"
+  ArtifactsBucket:
+    Description: Scripts, code packages, Athena results, Glue temp
+    Value: !Ref ArtifactsBucket
+    Export:
+      Name: !Sub "${ProjectName}-ArtifactsBucket"
+  GlueDatabase:
+    Description: Glue Data Catalog database
+    Value: !Ref GlueDatabase
+    Export:
+      Name: !Sub "${ProjectName}-GlueDatabase"
+  GlueRoleArn:
+    Description: IAM role for Glue jobs (batch + streaming) and crawlers
+    Value: !GetAtt GlueRole.Arn
+    Export:
+      Name: !Sub "${ProjectName}-GlueRoleArn"
+  AthenaWorkgroup:
+    Description: Athena workgroup
+    Value: !Ref AthenaWorkgroup
+    Export:
+      Name: !Sub "${ProjectName}-AthenaWorkgroup"
+  EtlCleanJobName:
+    Description: Glue batch job raw -> curated
+    Value: !Ref EtlCleanJob
+  EtlAggregateJobName:
+    Description: Glue batch job curated -> analytical
+    Value: !Ref EtlAggregateJob

@@ -1,0 +1,7 @@
+Athena run 2026-12-12T09:27:35Z, workgroup aqi-workgroup, database aqi_lake
+Q1 | Most hazardous cities | SUCCEEDED | rows=10 | scanned_bytes=212702 | ms=869 | id=0fbe62f9-ce86-43e3-bfca-c47a45f5415d
+Q2 | Average AQI by season (top 10 cities) | SUCCEEDED | rows=10 | scanned_bytes=182708 | ms=956 | id=11b3de1d-3806-4a0d-a875-6ddfc4602c3c
+Q3 | Worst and best hour of the day for PM2.5 | SUCCEEDED | rows=15 | scanned_bytes=13345940 | ms=1295 | id=b0082b2a-bb5f-4478-8b90-bbd21c41a0f3
+Q4 | Pollutants driving hazardous hours | SUCCEEDED | rows=7 | scanned_bytes=4595506 | ms=1149 | id=56cea251-4242-4d75-98c8-319db5c7754c
+Q5 | Pollutant levels on hazardous vs good hours | SUCCEEDED | rows=3 | scanned_bytes=23430939 | ms=1324 | id=280695a9-5f8e-44db-a7bd-8d11ecd9ca7c
+Q6 | 2020 lockdown vs same window in 2019 | SUCCEEDED | rows=19 | scanned_bytes=141676 | ms=767 | id=a8b7eda4-c362-48bf-97d9-d5a356f4b8e2

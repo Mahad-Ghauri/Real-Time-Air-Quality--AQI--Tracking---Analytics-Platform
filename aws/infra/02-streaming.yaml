@@ -1,0 +1,597 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  AQI platform stack 2 (aqi-streaming): Kinesis stream -> Firehose (raw zone), Lambda enrichment
+  + SNS alerts (curated zone), Managed Flink windows (analytical zone) and a Glue streaming job
+  (curated Parquet), plus one CloudWatch dashboard and four alarms. Imports bucket names and the
+  Glue role from stack 1 (aqi-datalake). Flink and the Glue streaming job are created STOPPED so
+  only the single provisioned Kinesis shard bills by the hour.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    ref: [aws/ARCHITECTURE.md]
+    must:
+      - Region ap-southeast-2 only; names/exports per aws/ARCHITECTURE.md
+      - Upload lambda zip + flink zip to the artifacts bucket BEFORE creating this stack
+      - Nothing billed hourly may start by default except the 1 Kinesis shard
+      - <= 8 custom metrics, 1 dashboard, <= 6 alarms
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: Project}
+        Parameters: [ProjectName, AlertEmail]
+      - Label: {default: Code artifacts in the artifacts bucket}
+        Parameters: [LambdaCodeKey, FlinkCodeKey]
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: aqi
+    AllowedPattern: '^[a-z][a-z0-9-]{1,20}$'
+    Description: Prefix of every resource name and of the stack 1 export names.
+  AlertEmail:
+    Type: String
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Email address subscribed to the alerts topic (confirm the subscription email).
+  LambdaCodeKey:
+    Type: String
+    Default: lambda/enrich_alert.zip
+    Description: Key of the enrichment Lambda zip in the artifacts bucket.
+  FlinkCodeKey:
+    Type: String
+    Default: flink/aqi-flink.zip
+    Description: Key of the PyFlink application zip (aws/flink/build.sh) in the artifacts bucket.
+
+Resources:
+  # --------------------------------------------------------------------------- Kinesis
+  Stream:
+    Type: AWS::Kinesis::Stream
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: single ingest point; 1 provisioned shard = cheapest always-on option
+        must: [PROVISIONED, 1 shard, 24h retention (cost rules)]
+    Properties:
+      Name: !Sub '${ProjectName}-stream'
+      StreamModeDetails:
+        StreamMode: PROVISIONED
+      ShardCount: 1
+      RetentionPeriodHours: 24
+      StreamEncryption:
+        EncryptionType: KMS
+        KeyId: alias/aws/kinesis
+
+  # --------------------------------------------------------------------------- Firehose
+  FirehoseLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/kinesisfirehose/${ProjectName}-raw-firehose'
+      RetentionInDays: 7
+
+  FirehoseLogStream:
+    Type: AWS::Logs::LogStream
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Ref FirehoseLogGroup
+      LogStreamName: DestinationDelivery
+
+  FirehoseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: firehose.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'sts:ExternalId': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: firehose-raw-delivery
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStream
+                Effect: Allow
+                Action: [kinesis:DescribeStream, kinesis:DescribeStreamSummary,
+                         kinesis:GetShardIterator, kinesis:GetRecords, kinesis:ListShards]
+                Resource: !GetAtt Stream.Arn
+              - Sid: RawBucket
+                Effect: Allow
+                Action: [s3:GetBucketLocation, s3:ListBucket, s3:ListBucketMultipartUploads]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Raw}'
+                  - Raw: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+              - Sid: RawStreamPrefix
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject, s3:AbortMultipartUpload]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Raw}/stream/*'
+                  - Raw: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+              - Sid: Logs
+                Effect: Allow
+                Action: logs:PutLogEvents
+                Resource: !Sub '${FirehoseLogGroup.Arn}'
+
+  Firehose:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: raw zone landing of every event, no code; producer appends \n so objects are JSON lines
+    Properties:
+      DeliveryStreamName: !Sub '${ProjectName}-raw-firehose'
+      DeliveryStreamType: KinesisStreamAsSource
+      KinesisStreamSourceConfiguration:
+        KinesisStreamARN: !GetAtt Stream.Arn
+        RoleARN: !GetAtt FirehoseRole.Arn
+      ExtendedS3DestinationConfiguration:
+        BucketARN: !Sub
+          - 'arn:${AWS::Partition}:s3:::${Raw}'
+          - Raw: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+        RoleARN: !GetAtt FirehoseRole.Arn
+        Prefix: 'stream/events/year=!{timestamp:yyyy}/month=!{timestamp:MM}/day=!{timestamp:dd}/'
+        ErrorOutputPrefix: 'stream/errors/!{firehose:error-output-type}/'
+        CompressionFormat: GZIP
+        BufferingHints:
+          IntervalInSeconds: 60
+          SizeInMBs: 5
+        CloudWatchLoggingOptions:
+          Enabled: true
+          LogGroupName: !Ref FirehoseLogGroup
+          LogStreamName: !Ref FirehoseLogStream
+
+  # --------------------------------------------------------------------------- SNS
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: >-
+          no KmsMasterKeyId on purpose: alias/aws/sns blocks CloudWatch alarm delivery and a
+          CMK costs $1/month; messages hold only public air-quality data
+    Properties:
+      TopicName: !Sub '${ProjectName}-alerts'
+      DisplayName: AQI alerts
+
+  AlertsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAccountAlarms
+            Effect: Allow
+            Principal: {Service: cloudwatch.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+              ArnLike: {'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ProjectName}-*'}
+          - Sid: AllowAccountPrincipals
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: [sns:Publish, sns:Subscribe, sns:GetTopicAttributes, sns:ListSubscriptionsByTopic]
+            Resource: !Ref AlertsTopic
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+            Condition:
+              Bool: {'aws:SecureTransport': 'false'}
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # --------------------------------------------------------------------------- Lambda
+  EnrichLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ProjectName}-enrich-alert'
+      RetentionInDays: 7
+
+  EnrichRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: enrich-alert
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStream
+                Effect: Allow
+                Action: [kinesis:DescribeStream, kinesis:DescribeStreamSummary, kinesis:GetRecords,
+                         kinesis:GetShardIterator, kinesis:ListShards, kinesis:SubscribeToShard]
+                Resource: !GetAtt Stream.Arn
+              - Sid: ListStreams
+                Effect: Allow
+                Action: kinesis:ListStreams
+                Resource: '*'
+              - Sid: ReadStations
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Raw}/batch/stations/*'
+                  - Raw: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+              - Sid: ListRawForNoSuchKey
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Raw}'
+                  - Raw: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+                Condition:
+                  StringLike: {'s3:prefix': 'batch/stations/*'}
+              - Sid: WriteEnriched
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Curated}/stream/enriched/*'
+                  - Curated: {'Fn::ImportValue': !Sub '${ProjectName}-CuratedBucket'}
+              - Sid: PublishAlerts
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertsTopic
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${EnrichLogGroup.Arn}'
+
+  EnrichFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: validate + station join + category/severity -> curated JSON lines; 1 SNS msg max per batch
+        must: [code zip must exist in artifacts bucket before stack create, python3.12 256MB 60s]
+    Properties:
+      FunctionName: !Sub '${ProjectName}-enrich-alert'
+      Description: Kinesis -> validate, enrich, alert (SNS), EMF metrics (AQI/Stream)
+      Runtime: python3.12
+      Handler: handler.handler
+      MemorySize: 256
+      Timeout: 60
+      Role: !GetAtt EnrichRole.Arn
+      Code:
+        S3Bucket: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+        S3Key: !Ref LambdaCodeKey
+      LoggingConfig:
+        LogGroup: !Ref EnrichLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          RAW_BUCKET: {'Fn::ImportValue': !Sub '${ProjectName}-RawBucket'}
+          CURATED_BUCKET: {'Fn::ImportValue': !Sub '${ProjectName}-CuratedBucket'}
+          ALERTS_TOPIC_ARN: !Ref AlertsTopic
+          STATIONS_KEY: batch/stations/stations.csv
+
+  EnrichEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !Ref EnrichFunction
+      EventSourceArn: !GetAtt Stream.Arn
+      StartingPosition: LATEST
+      BatchSize: 500
+      MaximumBatchingWindowInSeconds: 5
+      BisectBatchOnFunctionError: true
+      MaximumRetryAttempts: 2
+      FunctionResponseTypes: [ReportBatchItemFailures]
+
+  # --------------------------------------------------------------------------- Managed Flink
+  FlinkLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/kinesis-analytics/${ProjectName}-window-analytics'
+      RetentionInDays: 7
+
+  FlinkLogStream:
+    Type: AWS::Logs::LogStream
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Ref FlinkLogGroup
+      LogStreamName: kinesis-analytics-log-stream
+
+  FlinkRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: kinesisanalytics.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: flink-window-analytics
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStream
+                Effect: Allow
+                Action: [kinesis:DescribeStream, kinesis:DescribeStreamSummary,
+                         kinesis:GetShardIterator, kinesis:GetRecords, kinesis:ListShards]
+                Resource: !GetAtt Stream.Arn
+              - Sid: ReadCode
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Artifacts}/flink/*'
+                  - Artifacts: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+              - Sid: ListAnalytical
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation, s3:ListBucketMultipartUploads]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Analytical}'
+                  - Analytical: {'Fn::ImportValue': !Sub '${ProjectName}-AnalyticalBucket'}
+              - Sid: WriteWindows
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject, s3:DeleteObject, s3:AbortMultipartUpload,
+                         s3:ListMultipartUploadParts]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Analytical}/stream/windows*'
+                  - Analytical: {'Fn::ImportValue': !Sub '${ProjectName}-AnalyticalBucket'}
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource:
+                  - !Sub '${FlinkLogGroup.Arn}'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FlinkLogGroup}:log-stream:*'
+              - Sid: DescribeLogGroups
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Sid: Metrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+
+  FlinkApplication:
+    Type: AWS::KinesisAnalyticsV2::Application
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: >-
+          PyFlink 1-hour tumbling event-time windows per station -> analytical/stream/windows
+          (JSON). Checkpointing stays DEFAULT (on, 60s) because the filesystem sink commits files
+          on checkpoints. No RunConfiguration: CloudFormation leaves the app READY (stopped).
+        must: [zip must exist in artifacts bucket before stack create, parallelism 1, autoscaling off, snapshots off]
+    Properties:
+      ApplicationName: !Sub '${ProjectName}-window-analytics'
+      ApplicationDescription: AQI 1-hour tumbling windows per station (PyFlink)
+      RuntimeEnvironment: FLINK-1_20
+      ServiceExecutionRole: !GetAtt FlinkRole.Arn
+      ApplicationConfiguration:
+        ApplicationCodeConfiguration:
+          CodeContentType: ZIPFILE
+          CodeContent:
+            S3ContentLocation:
+              BucketARN: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Artifacts}'
+                - Artifacts: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+              FileKey: !Ref FlinkCodeKey
+        EnvironmentProperties:
+          PropertyGroups:
+            - PropertyGroupId: kinesis.analytics.flink.run.options
+              PropertyMap:
+                python: main.py
+                jarfile: lib/flink-sql-connector-aws-kinesis-streams-5.1.0-1.20.jar
+            - PropertyGroupId: aqi.properties
+              PropertyMap:
+                stream.name: !Ref Stream
+                stream.arn: !GetAtt Stream.Arn
+                aws.region: !Ref 'AWS::Region'
+                source.init.position: TRIM_HORIZON
+                output.path: !Sub
+                  - 's3://${Analytical}/stream/windows/'
+                  - Analytical: {'Fn::ImportValue': !Sub '${ProjectName}-AnalyticalBucket'}
+                window.minutes: '60'
+                watermark.minutes: '10'
+        FlinkApplicationConfiguration:
+          CheckpointConfiguration:
+            ConfigurationType: DEFAULT
+          MonitoringConfiguration:
+            ConfigurationType: CUSTOM
+            LogLevel: INFO
+            MetricsLevel: APPLICATION
+          ParallelismConfiguration:
+            ConfigurationType: CUSTOM
+            Parallelism: 1
+            ParallelismPerKPU: 1
+            AutoScalingEnabled: false
+        ApplicationSnapshotConfiguration:
+          SnapshotsEnabled: false
+
+  FlinkLoggingOption:
+    Type: AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption
+    Properties:
+      ApplicationName: !Ref FlinkApplication
+      CloudWatchLoggingOption:
+        LogStreamARN: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FlinkLogGroup}:log-stream:${FlinkLogStream}'
+
+  # --------------------------------------------------------------------------- Glue streaming
+  GlueStreamingJob:
+    Type: AWS::Glue::Job
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Kinesis -> cleaned Parquet curated/stream/readings; created only, started by demo_start.sh
+        must: [G.025X x2, no Timeout, never started by the stack]
+    Properties:
+      Name: !Sub '${ProjectName}-stream-etl'
+      Description: Kinesis -> validated Parquet in curated stream/readings/ (60 s micro-batches)
+      Role: {'Fn::ImportValue': !Sub '${ProjectName}-GlueRoleArn'}
+      GlueVersion: '4.0'
+      WorkerType: G.025X
+      NumberOfWorkers: 2
+      ExecutionProperty:
+        MaxConcurrentRuns: 1
+      Command:
+        Name: gluestreaming
+        PythonVersion: '3'
+        ScriptLocation: !Sub
+          - 's3://${Artifacts}/glue-scripts/stream_etl.py'
+          - Artifacts: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+      DefaultArguments:
+        '--STREAM_ARN': !GetAtt Stream.Arn
+        '--CURATED_BUCKET': {'Fn::ImportValue': !Sub '${ProjectName}-CuratedBucket'}
+        '--ARTIFACTS_BUCKET': {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+        '--TempDir': !Sub
+          - 's3://${Artifacts}/glue-temp/'
+          - Artifacts: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+        '--enable-continuous-cloudwatch-log': 'true'
+        '--job-language': python
+
+  # --------------------------------------------------------------------------- CloudWatch
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${ProjectName}-platform'
+      DashboardBody: !Sub |
+        {
+          "start": "-PT3H",
+          "widgets": [
+            {"type": "text", "x": 0, "y": 0, "width": 24, "height": 1,
+             "properties": {"markdown": "## AQI real-time platform: Kinesis -> Firehose / Lambda / Managed Flink / Glue streaming"}},
+            {"type": "metric", "x": 0, "y": 1, "width": 8, "height": 6,
+             "properties": {"title": "Kinesis records in", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 60,
+               "metrics": [["AWS/Kinesis", "IncomingRecords", "StreamName", "${Stream}"]]}},
+            {"type": "metric", "x": 8, "y": 1, "width": 8, "height": 6,
+             "properties": {"title": "Iterator age (ms)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Maximum", "period": 60,
+               "metrics": [["AWS/Kinesis", "GetRecords.IteratorAgeMilliseconds", "StreamName", "${Stream}", {"label": "Stream (all consumers)"}],
+                           ["AWS/Lambda", "IteratorAge", "FunctionName", "${EnrichFunction}", {"label": "Lambda"}]]}},
+            {"type": "metric", "x": 16, "y": 1, "width": 8, "height": 6,
+             "properties": {"title": "Firehose -> S3 raw", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+               "metrics": [["AWS/Firehose", "DeliveryToS3.Records", "DeliveryStreamName", "${Firehose}", {"stat": "Sum"}],
+                           ["AWS/Firehose", "DeliveryToS3.Success", "DeliveryStreamName", "${Firehose}", {"stat": "Average", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 0, "y": 7, "width": 8, "height": 6,
+             "properties": {"title": "Lambda enrich-alert", "region": "${AWS::Region}", "view": "timeSeries", "period": 60,
+               "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${EnrichFunction}", {"stat": "Sum"}],
+                           ["AWS/Lambda", "Errors", "FunctionName", "${EnrichFunction}", {"stat": "Sum"}],
+                           ["AWS/Lambda", "Duration", "FunctionName", "${EnrichFunction}", {"stat": "Average", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 8, "y": 7, "width": 8, "height": 6,
+             "properties": {"title": "Records processed / invalid / alerts (AQI/Stream)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 60,
+               "metrics": [["AQI/Stream", "RecordsProcessed"], ["AQI/Stream", "InvalidRecords"], ["AQI/Stream", "AlertsRaised"]]}},
+            {"type": "metric", "x": 16, "y": 7, "width": 8, "height": 6,
+             "properties": {"title": "Max AQI and end-to-end lag (s)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Maximum", "period": 60,
+               "metrics": [["AQI/Stream", "MaxAQI"], ["AQI/Stream", "EndToEndLagSeconds", {"yAxis": "right"}]]}},
+            {"type": "metric", "x": 0, "y": 13, "width": 12, "height": 6,
+             "properties": {"title": "Managed Flink records in/out per second (only while running)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Average", "period": 60,
+               "metrics": [["AWS/KinesisAnalytics", "numRecordsInPerSecond", "Application", "${FlinkApplication}"],
+                           ["AWS/KinesisAnalytics", "numRecordsOutPerSecond", "Application", "${FlinkApplication}"],
+                           ["AWS/KinesisAnalytics", "KPUs", "Application", "${FlinkApplication}", {"yAxis": "right"}]]}},
+            {"type": "metric", "x": 12, "y": 13, "width": 12, "height": 6,
+             "properties": {"title": "Glue streaming job (only while running)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 60,
+               "metrics": [["Glue", "glue.driver.streaming.numRecords", "JobName", "${GlueStreamingJob}", "JobRunId", "ALL", "Type", "count"],
+                           ["Glue", "glue.driver.streaming.maxConsumerLagInMs", "JobName", "${GlueStreamingJob}", "JobRunId", "ALL", "Type", "gauge", {"stat": "Maximum", "yAxis": "right"}]]}}
+          ]
+        }
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-lambda-errors'
+      AlarmDescription: The enrichment Lambda raised errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref EnrichFunction}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  IteratorAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-lambda-iterator-age'
+      AlarmDescription: The enrichment Lambda is more than 60 s behind the stream.
+      Namespace: AWS/Lambda
+      MetricName: IteratorAge
+      Dimensions: [{Name: FunctionName, Value: !Ref EnrichFunction}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 60000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  FirehoseDeliveryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-firehose-delivery-failures'
+      AlarmDescription: Firehose failed to deliver some raw events to S3.
+      Namespace: AWS/Firehose
+      MetricName: DeliveryToS3.Success
+      Dimensions: [{Name: DeliveryStreamName, Value: !Ref Firehose}]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  AlertsRaisedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-hazardous-air'
+      AlarmDescription: Hazardous AQI readings (VERY_POOR or SEVERE) arrived in the stream.
+      Namespace: AQI/Stream
+      MetricName: AlertsRaised
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  StreamName:
+    Description: Kinesis data stream name
+    Value: !Ref Stream
+    Export: {Name: !Sub '${ProjectName}-StreamName'}
+  StreamArn:
+    Description: Kinesis data stream ARN
+    Value: !GetAtt Stream.Arn
+    Export: {Name: !Sub '${ProjectName}-StreamArn'}
+  AlertsTopicArn:
+    Description: SNS alerts topic ARN
+    Value: !Ref AlertsTopic
+    Export: {Name: !Sub '${ProjectName}-AlertsTopicArn'}
+  FlinkAppName:
+    Description: Managed Flink application name (created stopped)
+    Value: !Ref FlinkApplication
+    Export: {Name: !Sub '${ProjectName}-FlinkAppName'}
+  GlueStreamingJobName:
+    Description: Glue streaming job name (created stopped)
+    Value: !Ref GlueStreamingJob
+    Export: {Name: !Sub '${ProjectName}-GlueStreamingJobName'}
+  FirehoseName:
+    Description: Firehose delivery stream name
+    Value: !Ref Firehose
+  EnrichFunctionName:
+    Description: Enrichment Lambda function name
+    Value: !Ref EnrichFunction
+  DashboardUrl:
+    Description: CloudWatch dashboard
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${Dashboard}'

@@ -33,6 +33,12 @@ The design follows an event-driven AWS data-lake architecture (Kinesis → Glue 
 S3 zones → Glue Catalog → Grafana). Each AWS service is implemented with the open-source
 tool that does the same job, and everything runs locally in Docker.
 
+The same architecture is also deployed on **real AWS** with the exact services from the
+diagram (Kinesis Data Streams, Firehose, Managed Flink, Lambda, Glue ETL and streaming ETL,
+S3 zones, Glue Crawlers and Data Catalog, Lake Formation, Athena, SNS, CloudWatch, Grafana).
+See [aws/README.md](aws/README.md) for the run order and costs, and
+[aws/ARCHITECTURE.md](aws/ARCHITECTURE.md) for how each box maps to an AWS resource.
+
 ```mermaid
 flowchart LR
     CSV[(station_hour.csv<br/>2.6M rows)] -->|hdfs dfs -put| RAW

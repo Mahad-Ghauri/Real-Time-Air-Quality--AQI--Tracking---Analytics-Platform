@@ -1,0 +1,56 @@
+{
+    "Crawler": {
+        "Name": "aqi-crawl-curated",
+        "Role": "aqi-glue-role",
+        "Targets": {
+            "S3Targets": [
+                {
+                    "Path": "s3://aqi-curated-639175160121/station_hour/",
+                    "Exclusions": [
+                        "**/_SUCCESS",
+                        "**_$folder$",
+                        "**.crc"
+                    ]
+                }
+            ],
+            "JdbcTargets": [],
+            "MongoDBTargets": [],
+            "DynamoDBTargets": [],
+            "CatalogTargets": [],
+            "DeltaTargets": [],
+            "IcebergTargets": [],
+            "HudiTargets": [],
+            "LineageTargets": []
+        },
+        "DatabaseName": "aqi_lake",
+        "Description": "Curated batch zone -> table station_hour (partition year)",
+        "Classifiers": [],
+        "RecrawlPolicy": {
+            "RecrawlBehavior": "CRAWL_EVERYTHING"
+        },
+        "SchemaChangePolicy": {
+            "UpdateBehavior": "UPDATE_IN_DATABASE",
+            "DeleteBehavior": "LOG"
+        },
+        "LineageConfiguration": {
+            "CrawlerLineageSettings": "DISABLE"
+        },
+        "State": "READY",
+        "CrawlElapsedTime": 0,
+        "CreationTime": "2026-12-12T13:19:15+05:00",
+        "LastUpdated": "2026-12-12T13:19:15+05:00",
+        "LastCrawl": {
+            "Status": "SUCCEEDED",
+            "LogGroup": "/aws-glue/crawlers",
+            "LogStream": "aqi-crawl-curated",
+            "MessagePrefix": "3499638c-5a83-4139-8dca-eb20d11a679d",
+            "StartTime": "2026-12-12T14:26:34+05:00"
+        },
+        "Version": 1,
+        "Configuration": "{\"Version\":1.0,\"CrawlerOutput\":{\"Partitions\":{\"AddOrUpdateBehavior\":\"InheritFromTable\"}},\"Grouping\":{\"TableGroupingPolicy\":\"CombineCompatibleSchemas\"}}",
+        "LakeFormationConfiguration": {
+            "UseLakeFormationCredentials": false,
+            "AccountId": ""
+        }
+    }
+}

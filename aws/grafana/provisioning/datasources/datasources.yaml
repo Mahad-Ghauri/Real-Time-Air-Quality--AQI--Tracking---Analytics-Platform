@@ -1,0 +1,30 @@
+# Data sources for the AQI Grafana. Both use the AWS SDK default credential chain, which
+# reads the temporary credentials that start.sh exports into the container environment.
+apiVersion: 1
+
+datasources:
+  - name: CloudWatch (aqi)
+    uid: aqi-cloudwatch
+    type: cloudwatch
+    access: proxy
+    isDefault: false
+    editable: false
+    jsonData:
+      authType: default
+      defaultRegion: ap-southeast-2
+      customMetricsNamespaces: AQI/Stream
+
+  - name: Athena (aqi_lake)
+    uid: aqi-athena
+    type: grafana-athena-datasource
+    access: proxy
+    isDefault: true
+    editable: false
+    jsonData:
+      authType: default
+      defaultRegion: ap-southeast-2
+      catalog: AwsDataCatalog
+      database: aqi_lake
+      workgroup: aqi-workgroup
+      # outputLocation is left unset on purpose: aqi-workgroup enforces its own result
+      # location (s3://aqi-artifacts-<account>/athena-results/), which Athena uses.

@@ -16,12 +16,13 @@ Metadata:
       - Upload lambda zip + flink zip to the artifacts bucket BEFORE creating this stack
       - Nothing billed hourly may start by default except the 1 Kinesis shard
       - <= 8 custom metrics, 1 dashboard, <= 6 alarms
+      - 7 custom metrics used (5 AQI/Stream + 2 AQI/Pipeline), 5 alarms
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: {default: Project}
         Parameters: [ProjectName, AlertEmail]
       - Label: {default: Code artifacts in the artifacts bucket}
-        Parameters: [LambdaCodeKey, FlinkCodeKey]
+        Parameters: [LambdaCodeKey, OrchestratorCodeKey, FlinkCodeKey]
 
 Parameters:
   ProjectName:
@@ -37,6 +38,10 @@ Parameters:
     Type: String
     Default: lambda/enrich_alert.zip
     Description: Key of the enrichment Lambda zip in the artifacts bucket.
+  OrchestratorCodeKey:
+    Type: String
+    Default: lambda/orchestrator.zip
+    Description: Key of the orchestration Lambda zip (aws/lambda/orchestrator) in the artifacts bucket.
   FlinkCodeKey:
     Type: String
     Default: flink/aqi-flink.zip
@@ -291,6 +296,105 @@ Resources:
       MaximumRetryAttempts: 2
       FunctionResponseTypes: [ReportBatchItemFailures]
 
+  # --------------------------------------------------------------------------- Orchestration Lambda
+  # Diagram box "AWS Lambda (Triggers / Orchestration)": EventBridge -> Lambda on every Glue job /
+  # crawler state change; chains the batch pipeline, notifies SNS, reports to CloudWatch and logs a
+  # Lake Formation governance report. Invoked only by Glue events, so it costs nothing while idle.
+  OrchestratorLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ProjectName}-orchestrator'
+      RetentionInDays: 7
+
+  OrchestratorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: orchestrator
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: StartNextJob
+                Effect: Allow
+                Action: glue:StartJobRun
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${ProjectName}-etl-aggregate'
+              - Sid: StartCrawlers
+                Effect: Allow
+                Action: glue:StartCrawler
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/${ProjectName}-crawl-*'
+              - Sid: Notify
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertsTopic
+              - Sid: GovernanceReadOnly
+                Effect: Allow
+                Action: [lakeformation:GetDataLakeSettings, lakeformation:ListResources,
+                         lakeformation:ListPermissions]
+                Resource: '*'
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${OrchestratorLogGroup.Arn}'
+
+  OrchestratorFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: diagram box Lambda (Triggers / Orchestration) -> SNS and -> CloudWatch
+        must: [code zip must exist in artifacts bucket before stack create, python3.12 128MB 60s]
+    Properties:
+      FunctionName: !Sub '${ProjectName}-orchestrator'
+      Description: Glue job/crawler events -> chain pipeline, SNS notices, EMF metrics (AQI/Pipeline), Lake Formation audit
+      Runtime: python3.12
+      Handler: handler.handler
+      MemorySize: 128
+      Timeout: 60
+      Role: !GetAtt OrchestratorRole.Arn
+      Code:
+        S3Bucket: {'Fn::ImportValue': !Sub '${ProjectName}-ArtifactsBucket'}
+        S3Key: !Ref OrchestratorCodeKey
+      LoggingConfig:
+        LogGroup: !Ref OrchestratorLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          PROJECT: !Ref ProjectName
+          ALERTS_TOPIC_ARN: !Ref AlertsTopic
+          GLUE_DATABASE: {'Fn::ImportValue': !Sub '${ProjectName}-GlueDatabase'}
+
+  GlueEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-glue-events'
+      Description: Glue job and crawler state changes of this project -> orchestration Lambda
+      State: ENABLED
+      EventPattern:
+        source: [aws.glue]
+        detail-type: [Glue Job State Change, Glue Crawler State Change]
+        detail:
+          $or:
+            - jobName: [{prefix: !Sub '${ProjectName}-'}]
+            - crawlerName: [{prefix: !Sub '${ProjectName}-'}]
+      Targets:
+        - Id: orchestrator
+          Arn: !GetAtt OrchestratorFunction.Arn
+
+  GlueEventsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrchestratorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt GlueEventsRule.Arn
+
   # --------------------------------------------------------------------------- Managed Flink
   FlinkLogGroup:
     Type: AWS::Logs::LogGroup
@@ -498,7 +602,13 @@ Resources:
             {"type": "metric", "x": 12, "y": 13, "width": 12, "height": 6,
              "properties": {"title": "Glue streaming job (only while running)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 60,
                "metrics": [["Glue", "glue.driver.streaming.numRecords", "JobName", "${GlueStreamingJob}", "JobRunId", "ALL", "Type", "count"],
-                           ["Glue", "glue.driver.streaming.maxConsumerLagInMs", "JobName", "${GlueStreamingJob}", "JobRunId", "ALL", "Type", "gauge", {"stat": "Maximum", "yAxis": "right"}]]}}
+                           ["Glue", "glue.driver.streaming.maxConsumerLagInMs", "JobName", "${GlueStreamingJob}", "JobRunId", "ALL", "Type", "gauge", {"stat": "Maximum", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 0, "y": 19, "width": 12, "height": 6,
+             "properties": {"title": "Pipeline steps (orchestration Lambda, AQI/Pipeline)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 300,
+               "metrics": [["AQI/Pipeline", "PipelineStepsSucceeded"], ["AQI/Pipeline", "PipelineStepsFailed"]]}},
+            {"type": "log", "x": 12, "y": 19, "width": 12, "height": 6,
+             "properties": {"title": "Lake Formation governance reports (orchestration Lambda)", "region": "${AWS::Region}", "view": "table",
+               "query": "SOURCE '/aws/lambda/${ProjectName}-orchestrator' | fields @timestamp, @message | filter @message like /lake_formation_governance/ | sort @timestamp desc | limit 20"}}
           ]
         }
 
@@ -565,6 +675,21 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
+  PipelineFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-pipeline-failures'
+      AlarmDescription: A Glue job or crawler of the pipeline failed (reported by the orchestration Lambda).
+      Namespace: AQI/Pipeline
+      MetricName: PipelineStepsFailed
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
 Outputs:
   StreamName:
     Description: Kinesis data stream name
@@ -592,6 +717,9 @@ Outputs:
   EnrichFunctionName:
     Description: Enrichment Lambda function name
     Value: !Ref EnrichFunction
+  OrchestratorFunctionName:
+    Description: Orchestration Lambda function name
+    Value: !Ref OrchestratorFunction
   DashboardUrl:
     Description: CloudWatch dashboard
     Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${Dashboard}'

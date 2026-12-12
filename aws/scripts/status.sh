@@ -53,6 +53,10 @@ if stack_exists "$STREAMING_STACK"; then
     --query 'Configuration.[State,LastModified]' --output text | tr '\t' ' ')"
   row "Lambda Kinesis trigger" "$(q awsr lambda list-event-source-mappings --function-name "$LAMBDA_NAME" \
     --query 'EventSourceMappings[0].State' --output text)"
+  row "Lambda $ORCH_NAME" "$(q awsr lambda get-function --function-name "$ORCH_NAME" \
+    --query 'Configuration.[State,LastModified]' --output text | tr '\t' ' ')"
+  row "EventBridge ${PROJECT}-glue-events" "$(q awsr events describe-rule --name "${PROJECT}-glue-events" \
+    --query 'State' --output text)"
   TOPIC="$(stack_export "$STREAMING_STACK" "${PROJECT}-AlertsTopicArn")"
   if [[ -n "$TOPIC" ]]; then
     row "SNS $TOPIC_NAME subscriptions" "$(q awsr sns list-subscriptions-by-topic --topic-arn "$TOPIC" \

@@ -20,9 +20,11 @@ require_login
 DATALAKE_TPL="$AWS_DIR/infra/01-datalake.yaml"
 STREAMING_TPL="$AWS_DIR/infra/02-streaming.yaml"
 LAMBDA_SRC="$AWS_DIR/lambda/enrich_alert"
+ORCH_SRC="$AWS_DIR/lambda/orchestrator"
 FLINK_BUILD="$AWS_DIR/flink/build.sh"
 FLINK_ZIP="$AWS_DIR/flink/build/aqi-flink.zip"
 LAMBDA_KEY="lambda/enrich_alert.zip"
+ORCH_KEY="lambda/orchestrator.zip"
 FLINK_KEY="flink/aqi-flink.zip"
 for f in "$DATALAKE_TPL" "$STREAMING_TPL" "$LAMBDA_SRC/handler.py" "$FLINK_BUILD"; do
   [[ -e "$f" ]] || die "missing $f"
@@ -54,6 +56,9 @@ trap 'rm -rf "$BUILD_TMP"' EXIT
 LAMBDA_ZIP="$BUILD_TMP/enrich_alert.zip"
 ( cd "$LAMBDA_SRC" && zip -q -r "$LAMBDA_ZIP" . -x '__pycache__/*' '*/__pycache__/*' '*.pyc' 'test_*.py' 'tests/*' '.DS_Store' )
 ok "Lambda zip: $(du -h "$LAMBDA_ZIP" | cut -f1)"
+ORCH_ZIP="$BUILD_TMP/orchestrator.zip"
+( cd "$ORCH_SRC" && zip -q -r "$ORCH_ZIP" . -x '__pycache__/*' '*/__pycache__/*' '*.pyc' 'test_*.py' 'tests/*' '.DS_Store' )
+ok "Orchestrator zip: $(du -h "$ORCH_ZIP" | cut -f1)"
 log "building the Flink package (aws/flink/build.sh)..."
 bash "$FLINK_BUILD"
 [[ -f "$FLINK_ZIP" ]] || die "aws/flink/build.sh did not produce $FLINK_ZIP"
@@ -99,6 +104,7 @@ for f in "${GLUE_SCRIPTS[@]}"; do
   ok "glue-scripts/$(basename "$f")"
 done
 awsr s3 cp --only-show-errors "$LAMBDA_ZIP" "s3://$ARTIFACTS/$LAMBDA_KEY" && ok "$LAMBDA_KEY"
+awsr s3 cp --only-show-errors "$ORCH_ZIP" "s3://$ARTIFACTS/$ORCH_KEY" && ok "$ORCH_KEY"
 awsr s3 cp --only-show-errors "$FLINK_ZIP" "s3://$ARTIFACTS/$FLINK_KEY" && ok "$FLINK_KEY"
 
 step "Stack $STREAMING_STACK"
@@ -108,7 +114,7 @@ awsr cloudformation deploy \
   --stack-name "$STREAMING_STACK" \
   --template-file "$STREAMING_TPL" \
   --parameter-overrides ProjectName="$PROJECT" AlertEmail="$ALERT_EMAIL" \
-      LambdaCodeKey="$LAMBDA_KEY" FlinkCodeKey="$FLINK_KEY" \
+      LambdaCodeKey="$LAMBDA_KEY" OrchestratorCodeKey="$ORCH_KEY" FlinkCodeKey="$FLINK_KEY" \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-fail-on-empty-changeset \
   --s3-bucket "$ARTIFACTS" --s3-prefix cfn-templates \
@@ -122,6 +128,11 @@ if $STREAMING_EXISTED; then
   awsr lambda wait function-updated-v2 --function-name "$LAMBDA_NAME" 2>/dev/null \
     || awsr lambda wait function-updated --function-name "$LAMBDA_NAME"
   ok "Lambda $LAMBDA_NAME code updated"
+  awsr lambda update-function-code --function-name "$ORCH_NAME" \
+    --s3-bucket "$ARTIFACTS" --s3-key "$ORCH_KEY" --query 'LastUpdateStatus' --output text >/dev/null
+  awsr lambda wait function-updated-v2 --function-name "$ORCH_NAME" 2>/dev/null \
+    || awsr lambda wait function-updated --function-name "$ORCH_NAME"
+  ok "Lambda $ORCH_NAME code updated"
 
   FS="$(flink_status)"
   if [[ "$FS" == "READY" ]]; then

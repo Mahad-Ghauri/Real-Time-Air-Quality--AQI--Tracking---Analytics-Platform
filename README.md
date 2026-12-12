@@ -6,6 +6,12 @@ HDFS, cleans them with Spark, queries them with Spark SQL and Hive, serves them 
 MongoDB, forecasts next-day AQI with Spark MLlib, and streams live readings through
 Kafka to raise pollution alerts.
 
+The project has two builds of the same architecture:
+- **Local build** (Docker, course tools): HDFS, Spark, Hive, Kafka, MongoDB, MLlib, Plotly Dash.
+- **AWS build** (`aws/`): the exact services of the architecture diagram, deployed with
+  CloudFormation: Kinesis, Firehose, Managed Flink, Lambda, Glue, S3, Lake Formation, Athena,
+  SNS, CloudWatch and Grafana.
+
 Built for **CS-323 Big Data Analytics** (Air University, Multan Campus), Track E (IoT).
 
 ![Dashboard](docs/dashboard.png)
@@ -19,25 +25,27 @@ Built for **CS-323 Big Data Analytics** (Air University, Multan Campus), Track E
 4. [Requirements](#requirements)
 5. [Quick start](#quick-start)
 6. [Running each stage](#running-each-stage)
-7. [Project structure](#project-structure)
-8. [Services and ports](#services-and-ports)
-9. [Troubleshooting](#troubleshooting)
-10. [Declaration of tools and AI use](#declaration-of-tools-and-ai-use)
-11. [License](#license)
+7. [AWS deployment](#aws-deployment)
+8. [Project structure](#project-structure)
+9. [Services and ports](#services-and-ports)
+10. [Troubleshooting](#troubleshooting)
+11. [Declaration of tools and AI use](#declaration-of-tools-and-ai-use)
+12. [License](#license)
 
 ---
 
 ## Architecture
 
-The design follows an event-driven AWS data-lake architecture (Kinesis → Glue →
-S3 zones → Glue Catalog → Grafana). Each AWS service is implemented with the open-source
-tool that does the same job, and everything runs locally in Docker.
+The design follows the event-driven AWS data-lake architecture in the project document:
 
-The same architecture is also deployed on **real AWS** with the exact services from the
-diagram (Kinesis Data Streams, Firehose, Managed Flink, Lambda, Glue ETL and streaming ETL,
-S3 zones, Glue Crawlers and Data Catalog, Lake Formation, Athena, SNS, CloudWatch, Grafana).
-See [aws/README.md](aws/README.md) for the run order and costs, and
-[aws/ARCHITECTURE.md](aws/ARCHITECTURE.md) for how each box maps to an AWS resource.
+![Required architecture](docs/architecture_required.png)
+
+It is built twice:
+
+1. **Local build:** each AWS service is replaced by the course tool that does the same job,
+   and everything runs in Docker (diagram and table below).
+2. **AWS build:** the diagram's own services on real AWS. See
+   [AWS deployment](#aws-deployment) below.
 
 ```mermaid
 flowchart LR
@@ -64,21 +72,23 @@ flowchart LR
     M --> D[Plotly Dash dashboard]
 ```
 
-| Architecture layer | AWS service in the design | Implemented with |
-|---|---|---|
-| Producers | Python + Boto3 | Python Kafka producer (`streaming/producer.py`) |
-| Ingestion | Kinesis Data Streams | **Apache Kafka 3.8** (KRaft), topic `aqi-stream` |
-| | Kinesis Firehose → S3 Raw | `hdfs dfs -put` (batch) and stream sink to `/aqi/stream/events` |
-| Processing | Kinesis Data Analytics | **Spark Structured Streaming**: 6-hour event-time windows per city |
-| | Lambda (enrichment) | PySpark: city join, AQI category, dominant pollutant |
-| | Glue ETL | **PySpark** cleaning job (RDD + DataFrame APIs) |
-| Storage | S3 Raw / Curated / Analytical | **HDFS 3.4**: `/aqi/raw`, `/aqi/curated`, `/aqi/analytical` (2 datanodes, replication 2) |
-| Catalog | Glue Crawlers + Data Catalog | **Apache Hive 4** external tables |
-| Governance | Lake Formation | HDFS ownership, permissions and replication |
-| Alerts | Lambda → SNS | Streaming job → MongoDB `alerts` |
-| Monitoring | CloudWatch | MongoDB `stream_metrics` (records, latency per batch) |
-| Dashboards | Managed Grafana | **Plotly Dash** |
-| Machine learning | — | **Spark MLlib** |
+| Architecture layer | Diagram box | Local build | AWS build |
+|---|---|---|---|
+| Producers | Python + Boto3 | Kafka producer (`streaming/producer.py`) | boto3 producer (`aws/producer/producer.py`) |
+| Ingestion | Kinesis Data Streams | **Apache Kafka 3.8** (KRaft), topic `aqi-stream` | Kinesis stream `aqi-stream` |
+| | Kinesis Firehose → S3 Raw | `hdfs dfs -put` and stream sink to `/aqi/stream/events` | Firehose `aqi-raw-firehose` → S3 raw zone |
+| Processing | Kinesis Data Analytics | **Spark Structured Streaming** windows | Managed Flink `aqi-window-analytics` |
+| | Lambda (enrichment) | PySpark: city join, AQI category, dominant pollutant | Lambda `aqi-enrich-alert` |
+| | Glue Streaming ETL | Structured Streaming validation | Glue streaming job `aqi-stream-etl` |
+| | Glue ETL | **PySpark** cleaning job (RDD + DataFrame APIs) | Glue jobs `aqi-etl-clean`, `aqi-etl-aggregate` |
+| Storage | S3 Raw / Curated / Analytical | **HDFS 3.4** `/aqi/raw`, `/aqi/curated`, `/aqi/analytical` | 3 S3 buckets |
+| Catalog | Glue Crawlers + Data Catalog | **Apache Hive 4** external tables | 4 Glue crawlers, database `aqi_lake` (+ Athena) |
+| Governance | Lake Formation | HDFS ownership, permissions and replication | Lake Formation locations and grants |
+| Orchestration | Lambda (Triggers / Orchestration) | `scripts/run_all.sh` | Lambda `aqi-orchestrator` on Glue events (EventBridge) |
+| Alerts | Lambda → SNS | Streaming job → MongoDB `alerts` | SNS topic `aqi-alerts` (email) |
+| Monitoring | CloudWatch | MongoDB `stream_metrics` | CloudWatch dashboard, 5 alarms, `AQI/Stream` + `AQI/Pipeline` metrics |
+| Dashboards | Managed Grafana | **Plotly Dash** | Grafana in Docker (Managed Grafana is blocked on this account) |
+| Machine learning | — | **Spark MLlib** | — (local build only) |
 
 ## Dataset and questions
 
@@ -130,6 +140,9 @@ All numbers come from the files in [`evidence/`](evidence/).
   reports CO at 7.4× the safe limit. K-Means isolates this station on its own.
 - **Next-day forecast:** the gradient-boosted tree model reaches test RMSE 35.3 / MAE 20.8 /
   R² 0.87 on 2019–2020. That is 15% lower RMSE than the "tomorrow = today" baseline.
+- **Both builds agree.** The AWS build's Athena queries return the same numbers as the
+  local Spark SQL and Hive queries: Ahmedabad first at AQI 343.6, and lockdown drops of
+  −44.3% in Delhi and −67.1% in Ahmedabad ([`evidence/aws/`](evidence/aws/)).
 - **Streaming:** replaying 1–3 November 2019 (Delhi's public health emergency) raises
   3,354 alerts. Each micro-batch is processed in 1–2 s.
 
@@ -210,6 +223,91 @@ interactively, open Jupyter at http://127.0.0.1:8888 → `work/notebooks/`.
 ./scripts/stop.sh --wipe   # stop and delete all data volumes (fresh start)
 ```
 
+## AWS deployment
+
+The [`aws/`](aws/) folder deploys the diagram on real AWS, next to the local build (which it
+does not change). Everything is defined in two CloudFormation stacks, so it can be created
+for a demo and deleted afterwards.
+
+```mermaid
+flowchart LR
+    P[Python + Boto3<br/>producer.py] --> KDS[Kinesis Data Streams<br/>aqi-stream]
+    KDS --> FH[Kinesis Firehose]
+    KDS --> FL[Managed Flink<br/>1-hour windows]
+    KDS --> LE[Lambda<br/>enrich + alert]
+    KDS --> GS[Glue Streaming ETL]
+    FH --> RAW[(S3 raw)]
+    LE --> CUR[(S3 curated)]
+    GS --> CUR
+    FL --> ANA[(S3 analytical)]
+    RAW -->|Glue ETL clean| CUR -->|Glue ETL aggregate| ANA
+    CUR -.-> CR[Glue Crawlers] -.-> CAT[Glue Data Catalog]
+    ANA -.-> CR
+    LF[Lake Formation] -.-> CAT
+    CAT --> ATH[Athena]
+    EB[EventBridge<br/>Glue events] --> LO[Lambda<br/>orchestrator]
+    LO -.->|start jobs / crawlers| CR
+    LO --> SNS[SNS email]
+    LE --> SNS
+    LO --> CW[CloudWatch]
+    LE --> CW
+    LF -.->|governance report| CW
+    CW --> G[Grafana]
+    ATH --> G
+```
+
+| Stack | Template | Creates |
+|---|---|---|
+| `aqi-datalake` | `aws/infra/01-datalake.yaml` | S3 zones, Glue jobs and crawlers, Data Catalog, Lake Formation, Athena |
+| `aqi-streaming` | `aws/infra/02-streaming.yaml` | Kinesis, Firehose, both Lambdas, EventBridge rule, SNS, Managed Flink, Glue streaming job, CloudWatch |
+
+**The orchestration Lambda** (`aws/lambda/orchestrator/`) is triggered by EventBridge on every
+Glue job and crawler state change. It chains `aqi-etl-clean` → `aqi-etl-aggregate` → crawlers,
+emails failures and "batch run finished" through SNS, sends pipeline metrics to CloudWatch, and
+logs a Lake Formation governance report after every crawl.
+
+### Running it
+
+Region `ap-southeast-2` (Sydney), AWS CLI profile `aqi`. Full details, costs and troubleshooting
+are in [aws/README.md](aws/README.md).
+
+```bash
+aws login --profile aqi
+./aws/scripts/deploy.sh you@example.com   # both stacks (~10 min); confirm the SNS email
+./aws/scripts/upload_data.sh              # dataset → S3 raw zone
+./aws/scripts/run_batch.sh                # Glue ETL → crawlers → 6 Athena queries → evidence/aws/
+./aws/grafana/start.sh                    # Grafana at http://localhost:3000
+./aws/scripts/demo_start.sh               # start Flink + Glue streaming + producer
+./aws/scripts/demo_stop.sh                # stop everything billed by the hour
+./aws/scripts/teardown.sh                 # delete both stacks and all AWS data
+./aws/scripts/status.sh                   # what is deployed;  cost_check.sh: what is billing
+```
+
+**Cost:** Flink and the Glue streaming job are created stopped and only run between
+`demo_start.sh` and `demo_stop.sh`. A full deploy, batch run and demo costs about 1–2 USD of
+credits; tear the stacks down afterwards so nothing keeps billing.
+
+### Differences from the diagram
+
+- **Grafana:** Amazon Managed Grafana is blocked by an AWS service control policy on this
+  account type, so the same Grafana software runs in Docker with the Athena and CloudWatch
+  data sources.
+- **Three arrows are wired differently** because AWS does not support them as drawn: a Glue
+  streaming job cannot read from Firehose (it reads the Kinesis stream instead), Managed Flink
+  has no built-in Lambda trigger, and Flink's window aggregates go to the analytical zone
+  rather than the raw zone. Every arrow is listed in
+  [aws/ARCHITECTURE.md](aws/ARCHITECTURE.md#diagram-arrows-how-each-one-is-implemented).
+- **Athena** is added to run the analytical queries on the Data Catalog.
+
+### Status
+
+| Part | Status |
+|---|---|
+| Batch: Glue ETL, crawlers, Athena Q1–Q6 | run on AWS, evidence in [`evidence/aws/`](evidence/aws/) |
+| Streaming: Kinesis, Firehose, Flink, Lambda, Glue streaming, SNS, CloudWatch, Grafana | built; demo run and screenshots pending |
+| Orchestration Lambda | built and unit-tested; first AWS run pending |
+| Stacks | torn down (no ongoing cost) |
+
 ## Project structure
 
 ```
@@ -228,8 +326,19 @@ interactively, open Jupyter at http://127.0.0.1:8888 → `work/notebooks/`.
 ├── streaming/                # Kafka producer + Structured Streaming job
 ├── dashboard/                # Plotly Dash app
 ├── notebooks/                # notebook versions of pipeline/
-├── evidence/                 # outputs of every stage (for the report)
-└── docs/                     # screenshots
+├── aws/                      # AWS build of the diagram
+│   ├── infra/                # CloudFormation: 01-datalake.yaml, 02-streaming.yaml
+│   ├── glue/                 # Glue ETL (clean, aggregate) and streaming ETL scripts
+│   ├── lambda/               # enrich_alert/ and orchestrator/ (with unit tests)
+│   ├── flink/                # PyFlink window job for Managed Flink
+│   ├── producer/             # boto3 Kinesis producer
+│   ├── athena/               # Q1–Q6 in Athena SQL
+│   ├── grafana/              # Grafana in Docker + dashboards
+│   ├── scripts/              # deploy, upload, run_batch, demo_start/stop, teardown, status, cost_check
+│   ├── README.md             # AWS run order, costs, troubleshooting
+│   └── ARCHITECTURE.md       # every diagram box and arrow → AWS resource
+├── evidence/                 # outputs of every stage (evidence/aws/ for the AWS build)
+└── docs/                     # screenshots and the required architecture diagram
 ```
 
 ## Services and ports
@@ -243,6 +352,7 @@ interactively, open Jupyter at http://127.0.0.1:8888 → `work/notebooks/`.
 | Kafka | `localhost:29092` (from host), `kafka:9092` (inside Docker) |
 | MongoDB | `mongodb://localhost:27017`, database `aqi` |
 | Dashboard | http://127.0.0.1:8050 |
+| Grafana (AWS build) | http://localhost:3000 |
 
 ## Troubleshooting
 
@@ -258,6 +368,8 @@ interactively, open Jupyter at http://127.0.0.1:8888 → `work/notebooks/`.
 
 - **Data:** Central Pollution Control Board (CPCB), India, via the Kaggle dataset above.
 - **Software:** Apache Hadoop, Hive, Spark, Kafka; MongoDB; Plotly Dash; Docker.
+- **AWS:** Kinesis Data Streams, Firehose, Managed Service for Apache Flink, Lambda,
+  EventBridge, Glue, S3, Lake Formation, Athena, SNS, CloudWatch, CloudFormation; Grafana.
 - **AI assistance:** Claude (Anthropic) was used to help design the architecture
   mapping, write pipeline code and draft documentation. All code was run, checked and
   is explained by the project team.

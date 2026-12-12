@@ -26,6 +26,7 @@ architecture diagram with the real AWS service. Every part below must use exactl
 - Glue streaming job: Glue 4.0, `G.025X`, 2 workers (cheapest streaming size), `Timeout` not set (stopped by script).
 - Managed Flink: runtime `FLINK-1_20`, parallelism 1, parallelism per KPU 1, autoscaling off, snapshots off.
 - CloudWatch: at most 8 custom metrics in total (no per-city/per-station dimensions), at most 1 dashboard, at most 6 alarms.
+  Used: 7 metrics (5 `AQI/Stream`, 2 `AQI/Pipeline`), 1 dashboard, 5 alarms.
 - S3: lifecycle rule on the artifacts bucket deleting `athena-results/` and `glue-temp/` after 7 days.
 - Every bucket: block public access, SSE-S3 encryption, `DeletionPolicy: Delete` (teardown script empties them first).
 - Lambda: Python 3.12, 256 MB, timeout 60 s, reserved concurrency not set.
@@ -104,9 +105,32 @@ Validation: pollutant values outside `PLAUSIBLE_MAX` in `pipeline/common.py` or 
 | Glue Crawlers + Data Catalog | crawlers `aqi-crawl-curated`, `aqi-crawl-analytical`, `aqi-crawl-raw-stream`, `aqi-crawl-stream-out` |
 | Lake Formation | data-lake admin = the deploying role; the 3 zone buckets registered; grants to Glue role |
 | Athena | `aqi-workgroup` + named queries (the 6 analytical questions) |
-| Lambda → SNS | `aqi-alerts` topic, email subscription (parameter `AlertEmail`) |
-| CloudWatch | dashboard `aqi-platform`, alarms (Lambda errors, iterator age, Firehose failures, alerts raised), custom namespace `AQI/Stream` |
+| Lambda (Triggers / Orchestration) | `aqi-orchestrator`, EventBridge rule `aqi-glue-events` (every Glue job/crawler state change of the project): chains `aqi-etl-clean` → `aqi-etl-aggregate` → crawlers, crawls the stream output when `aqi-stream-etl` stops, notifies SNS, EMF metrics `AQI/Pipeline`, Lake Formation governance report to CloudWatch Logs |
+| Lambda → SNS | `aqi-alerts` topic, email subscription (parameter `AlertEmail`); hazardous-air alerts from `aqi-enrich-alert`, pipeline notices from `aqi-orchestrator` |
+| CloudWatch | dashboard `aqi-platform`, alarms (Lambda errors, iterator age, Firehose failures, alerts raised, pipeline failures), custom namespaces `AQI/Stream` and `AQI/Pipeline` |
 | Grafana | Amazon Managed Grafana is blocked by an AWS-wide SCP on this account type, so open-source Grafana runs in Docker (`aws/grafana/`) with the Athena and CloudWatch data sources |
+
+## Diagram arrows: how each one is implemented
+
+Solid arrows are data flow, dashed arrows are control/trigger or metadata flow (see the legend in the
+diagram). Where AWS cannot wire an arrow exactly as drawn, the table says why and what does the job.
+
+| Diagram arrow | Implementation | Exact? |
+|---|---|---|
+| Producers → Kinesis Data Streams | `producer.py` → `put_records` on `aqi-stream` | yes |
+| Kinesis Data Streams → Kinesis Data Analytics | Managed Flink reads `aqi-stream` | yes |
+| Kinesis Data Streams → Kinesis Firehose | Firehose source = `aqi-stream` | yes |
+| Kinesis Data Analytics → S3 data lake | Flink writes 1-hour window aggregates to the **analytical** zone (`stream/windows/`) | partly: the diagram points this arrow at the raw zone; window aggregates are derived data, so they are written to the analytical zone, and the untouched events reach the raw zone through Firehose |
+| Kinesis Data Analytics ⇢ Lambda ⇢ Glue Streaming ETL (trigger) | Lambda and the Glue streaming job are both triggered by the same Kinesis stream that Flink reads; the orchestration Lambda crawls the Glue streaming output when the job stops | partly: Managed Flink has no built-in Lambda trigger (it would need a custom sink), and a Glue streaming job can only read Kinesis or Kafka, so Lambda cannot feed it; both are triggered by Kinesis instead |
+| Firehose → Glue Streaming ETL | Glue streaming reads `aqi-stream` (the same records Firehose delivers) | partly: a Glue streaming job can only read Kinesis Data Streams or Kafka, not Firehose |
+| Glue Streaming ETL → Analytical zone | Glue streaming writes cleaned Parquet to curated `stream/readings/`; Glue batch `aqi-etl-aggregate` builds the analytical tables | partly: cleaned readings are curated data; aggregates come from the batch job |
+| Raw → Curated → Analytical | Glue batch jobs `aqi-etl-clean`, `aqi-etl-aggregate`, chained by the orchestration Lambda | yes |
+| Curated / Analytical ⇢ Glue Crawlers ⇢ Data Catalog | 4 crawlers → database `aqi_lake`, started by the orchestration Lambda | yes |
+| Glue Crawlers ⇢ Lake Formation | zone buckets registered in Lake Formation, grants to the Glue role | yes |
+| Lake Formation ⇠⇢ CloudWatch (permissions and governance) | after every crawl the orchestration Lambda logs a Lake Formation report (admins, registered locations, database grants) to CloudWatch Logs; shown on the `aqi-platform` dashboard | yes |
+| Lambda (Triggers / Orchestration) → SNS | `aqi-orchestrator` publishes job/crawler failures and "batch run finished" to `aqi-alerts`; `aqi-enrich-alert` publishes hazardous-air alerts to the same topic | yes |
+| Lambda (Triggers / Orchestration) → CloudWatch | EMF metrics `AQI/Pipeline` (`PipelineStepsSucceeded`, `PipelineStepsFailed`) + alarm `aqi-pipeline-failures` | yes |
+| CloudWatch → Grafana | Grafana CloudWatch data source | yes (open-source Grafana, see the Grafana row above) |
 
 ## Lake Formation safety rule
 
@@ -124,6 +148,7 @@ role or the Glue role loses access.
 | `aws/athena/queries.sql` | datalake | the 6 analytical queries, Athena SQL, each preceded by `-- Q<n>: <title>` |
 | `aws/scripts/make_sample_data.py` | datalake | `python3 aws/scripts/make_sample_data.py --out data/sample` writes `station_hour.csv` + `stations.csv` in the exact Kaggle schema |
 | `aws/infra/02-streaming.yaml` | streaming | params: `ProjectName`, `AlertEmail`, `LambdaCodeKey` (default `lambda/enrich_alert.zip`), `FlinkCodeKey` (default `flink/aqi-flink.zip`). Glue streaming script at `s3://<artifacts>/glue-scripts/stream_etl.py` |
+| `aws/lambda/orchestrator/` | streaming | `handler.py` with `handler(event, context)`; boto3 only; deploy script zips it to `lambda/orchestrator.zip` |
 | `aws/lambda/enrich_alert/` | streaming | `handler.py` with `handler(event, context)`; no third-party deps (boto3 only); deploy script zips this folder |
 | `aws/flink/build.sh` | streaming | builds `aws/flink/build/aqi-flink.zip` (PyFlink app + Kinesis connector jar) |
 | `aws/glue/stream_etl.py` | streaming | job args `--STREAM_ARN --CURATED_BUCKET --ARTIFACTS_BUCKET` |

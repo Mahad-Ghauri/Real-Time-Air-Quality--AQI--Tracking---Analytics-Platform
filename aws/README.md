@@ -22,8 +22,12 @@ one Kinesis shard. **Always finish a session with `./aws/scripts/teardown.sh`.**
 | Glue Crawlers + Data Catalog | crawlers `aqi-crawl-curated`, `aqi-crawl-analytical`, `aqi-crawl-raw-stream`, `aqi-crawl-stream-out` → database `aqi_lake` | `infra/01-datalake.yaml` |
 | Lake Formation | deploying role is data-lake admin, the 3 zone buckets are registered, explicit grants to the Glue role | `infra/01-datalake.yaml` |
 | Athena | workgroup `aqi-workgroup` + named queries for the 6 analytical questions | `infra/01-datalake.yaml`, `athena/queries.sql` |
+| Lambda (Triggers / Orchestration) | `aqi-orchestrator`, run by EventBridge on every Glue job/crawler state change: starts `aqi-etl-aggregate` after `aqi-etl-clean`, starts the crawlers, emails failures and "batch run finished" through SNS, sends `AQI/Pipeline` metrics and a Lake Formation governance report to CloudWatch | `infra/02-streaming.yaml`, `lambda/orchestrator/` |
 | Lambda → SNS | topic `aqi-alerts` with your email subscription | `infra/02-streaming.yaml` |
-| CloudWatch | dashboard `aqi-platform`, alarms (Lambda errors, iterator age, Firehose failures, alerts raised), custom namespace `AQI/Stream` | `infra/02-streaming.yaml` |
+| CloudWatch | dashboard `aqi-platform`, alarms (Lambda errors, iterator age, Firehose failures, alerts raised, pipeline failures), custom namespaces `AQI/Stream` and `AQI/Pipeline` | `infra/02-streaming.yaml` |
+
+Arrows that AWS cannot wire exactly as drawn (for example Firehose → Glue Streaming ETL) are listed with
+the reason in [ARCHITECTURE.md](ARCHITECTURE.md#diagram-arrows-how-each-one-is-implemented).
 | Grafana | open-source Grafana in Docker with the Athena and CloudWatch data sources | `grafana/` |
 
 ### Why Grafana runs in Docker instead of Amazon Managed Grafana

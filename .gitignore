@@ -31,3 +31,6 @@ aws/**/*.zip
 data/sample/
 aws/grafana/.cred_token
 aws/grafana/.cred_server.*
+
+# Local assistant rule files (not part of the project)
+CLAUDE.md

@@ -2,8 +2,8 @@
   "train_rows": 12775,
   "test_rows": 11152,
   "gbt_test": {
-    "rmse": 35.278,
-    "mae": 20.812,
+    "rmse": 35.302,
+    "mae": 20.791,
     "r2": 0.869
   },
   "baseline_test": {
@@ -16,11 +16,11 @@
     "mae": 23.077,
     "r2": 0.923
   },
-  "rmse_improvement_pct": 15.5,
+  "rmse_improvement_pct": 15.4,
   "top_features": [
     [
       "aqi",
-      0.566
+      0.565
     ],
     [
       "pm2_5",
@@ -28,7 +28,7 @@
     ],
     [
       "pm25_avg7",
-      0.035
+      0.038
     ],
     [
       "aqi_avg7",
@@ -36,7 +36,7 @@
     ],
     [
       "pm10",
-      0.032
+      0.033
     ],
     [
       "co",
@@ -44,11 +44,11 @@
     ],
     [
       "aqi_lag1",
-      0.03
+      0.029
     ],
     [
       "no2",
-      0.028
+      0.025
     ]
   ],
   "stations_clustered": 110,

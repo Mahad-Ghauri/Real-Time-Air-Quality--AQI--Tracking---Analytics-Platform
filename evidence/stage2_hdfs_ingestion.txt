@@ -11,9 +11,9 @@ $ hdfs dfs -put -f /data-raw/city_hour.csv /aqi/raw/city_hour.csv
 
 ===== hdfs dfs -ls -h /aqi/raw =====
 Found 3 items
--rw-r--r--   2 root hadoop     62.6 M 2026-12-11 11:58 /aqi/raw/city_hour.csv
--rw-r--r--   2 root hadoop    209.5 M 2026-12-11 11:58 /aqi/raw/station_hour.csv
--rw-r--r--   2 root hadoop     14.1 K 2026-12-11 11:58 /aqi/raw/stations.csv
+-rw-r--r--   2 root hadoop     62.6 M 2026-12-13 09:00 /aqi/raw/city_hour.csv
+-rw-r--r--   2 root hadoop    209.5 M 2026-12-13 09:00 /aqi/raw/station_hour.csv
+-rw-r--r--   2 root hadoop     14.1 K 2026-12-13 09:00 /aqi/raw/stations.csv
 
 ===== hdfs dfs -du -h /aqi/raw   (size | size x replication | path) =====
 62.6 M   125.2 M  /aqi/raw/city_hour.csv
@@ -27,13 +27,13 @@ records: 2589083
 name=station_hour.csv  blocksize=67108864  replication=2  size=219675434
 
 ===== Block placement: hdfs fsck /aqi/raw/station_hour.csv -files -blocks -locations =====
-FSCK started by root (auth:SIMPLE) from /172.24.0.2 for path /aqi/raw/station_hour.csv at Fri Dec 11 11:58:33 UTC 2026
+FSCK started by root (auth:SIMPLE) from /172.24.0.3 for path /aqi/raw/station_hour.csv at Sun Dec 13 09:00:29 UTC 2026
 
 /aqi/raw/station_hour.csv 219675434 bytes, replicated: replication=2, 4 block(s):  OK
-0. BP-1078994747-172.24.0.2-1796990234009:blk_1073741825_1001 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
-1. BP-1078994747-172.24.0.2-1796990234009:blk_1073741826_1002 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
-2. BP-1078994747-172.24.0.2-1796990234009:blk_1073741827_1003 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
-3. BP-1078994747-172.24.0.2-1796990234009:blk_1073741828_1004 len=18348842 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
+0. BP-1078994747-172.24.0.2-1796990234009:blk_1073742394_1570 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK], DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK]]
+1. BP-1078994747-172.24.0.2-1796990234009:blk_1073742395_1571 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
+2. BP-1078994747-172.24.0.2-1796990234009:blk_1073742396_1572 len=67108864 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK], DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK]]
+3. BP-1078994747-172.24.0.2-1796990234009:blk_1073742397_1573 len=18348842 Live_repl=2  [DatanodeInfoWithStorage[172.24.0.6:9866,DS-97811fc6-4f17-41b7-a0e2-783eb749b35a,DISK], DatanodeInfoWithStorage[172.24.0.7:9866,DS-46b4086d-9dca-4070-9017-7351319f2046,DISK]]
 
 
 Status: HEALTHY
@@ -70,7 +70,7 @@ Erasure Coded Block Groups:
  Corrupt block groups:		0
  Missing internal blocks:	0
  Blocks queued for replication:	0
-FSCK ended at Fri Dec 11 11:58:33 UTC 2026 in 12 milliseconds
+FSCK ended at Sun Dec 13 09:00:29 UTC 2026 in 5 milliseconds
 
 
 The filesystem under path '/aqi/raw/station_hour.csv' is HEALTHY
@@ -87,11 +87,11 @@ replication=2  stations.csv
 
 ===== Cluster report (datanodes) =====
 Configured Capacity: 1966772092928 (1.79 TB)
-DFS Used: 575184624 (548.54 MB)
+DFS Used: 870088704 (829.78 MB)
 Live datanodes (2):
 Name: 172.24.0.6:9866 (aqi-datanode1-1.aqi_aqi)
 Configured Capacity: 983386046464 (915.85 GB)
-DFS Used: 287592312 (274.27 MB)
+DFS Used: 435044352 (414.89 MB)
 Name: 172.24.0.7:9866 (aqi-datanode2-1.aqi_aqi)
 Configured Capacity: 983386046464 (915.85 GB)
-DFS Used: 287592312 (274.27 MB)
+DFS Used: 435044352 (414.89 MB)
